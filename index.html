@@ -195,7 +195,7 @@
         [200, 1.20, [0.55, 0.42, 0.50],  25, [150, 100, 210], GOLD, 0.00],
         [250, 1.05, [0.42, 0.55, 0.42], -15, [ 60, 170,  90], RED,  0.25],
         [320, 1.30, [0.60, 0.40, 0.50],  40, RED,             GOLD, 0.50],
-        [ 10, 1.20, [0.45, 0.35, 0.45],  10, [ 60, 100, 230], RED,  0.75],
+        [ 10, 1.20, [0.45, 0.35, 0.45],  10, [  0,  64, 255], GOLD, 0.75],
         [ 80, 1.25, [0.50, 0.45, 0.50], -30, [235, 120,  40], GOLD, 1.00],
         [140, 1.10, [0.38, 0.30, 0.38],  20, RED,             GOLD, 1.25],
       ];
@@ -412,7 +412,8 @@
           }
         }
 
-        // 7. Gifts: boxes, crossed ribbons and bows
+        // 7. Gifts: boxes with top-lid ribbons & bows, plus side-face decal quads for the logo
+        const giftFaces = [];
         for (let g = 0; g < GIFTS.length; g++) {
           const [deg, dist, [sx, sy, sz], yawDeg, boxCol, ribCol, delay] = GIFTS[g];
           const a = (deg * Math.PI) / 180;
@@ -438,13 +439,16 @@
             let lx = (rng.rand() - 0.5) * sx;
             let ly = (rng.rand() - 0.5) * sy;
             let lz = (rng.rand() - 0.5) * sz;
-            let nx = 0, nz = 0;
+            let ny = 0;
             const sign = f % 2 ? 1 : -1;
-            if (f < 2) { lx = sign * sx * 0.5; nx = sign; }
-            else if (f < 4) { ly = sign * sy * 0.5; }
-            else { lz = sign * sz * 0.5; nz = sign; }
+            if (f < 2) { lx = sign * sx * 0.5; }
+            else if (f < 4) { ly = sign * sy * 0.5; ny = sign; }
+            else { lz = sign * sz * 0.5; }
 
-            const isRib = (Math.abs(lx) < ribW && nx === 0) || (Math.abs(lz) < ribW && nz === 0);
+            // Crossed ribbon on top/bottom lid + thin lid band around upper rim, clean sides for logo
+            const isTopCross = ny !== 0 && (Math.abs(lx) < ribW || Math.abs(lz) < ribW);
+            const isLidBand = ny === 0 && ly > sy * 0.34;
+            const isRib = isTopCross || isLidBand;
             const baseCol = isRib ? ribCol : boxCol;
             const mult = rng.uniform(0.85, 1.1);
             const wx = lx * cyaw + lz * syaw + bx;
@@ -471,9 +475,36 @@
               push(wx, wy, wz, ribCol[0], ribCol[1], ribCol[2], 6.6 + delay);
             }
           }
+
+          // Store 4 vertical side faces in world space for 3D perspective logo decals
+          const yOff = -sy * 0.06;
+          const availH = sy * 0.62;
+          const sides = [
+            [2,  1, sx, 0,  sz * 0.5 + 0.012, 0,  1,  1, 0],
+            [2, -1, sx, 0, -sz * 0.5 - 0.012, 0, -1, -1, 0],
+            [0,  1, sz,  sx * 0.5 + 0.012, 0,  1, 0,  0, -1],
+            [0, -1, sz, -sx * 0.5 - 0.012, 0, -1, 0,  0,  1],
+          ];
+          for (let s = 0; s < 4; s++) {
+            const [, , faceW, lcx, lcz, lnx, lnz, lux, luz] = sides[s];
+            giftFaces.push({
+              cx: lcx * cyaw + lcz * syaw + bx,
+              cy: yOff + by,
+              cz: -lcx * syaw + lcz * cyaw + bz,
+              nx: lnx * cyaw + lnz * syaw,
+              ny: 0,
+              nz: -lnx * syaw + lnz * cyaw,
+              ux: lux * cyaw + luz * syaw,
+              uy: 0,
+              uz: -lux * syaw + luz * cyaw,
+              faceW,
+              availH,
+              tAppear: 5.4 + delay + 0.55,
+            });
+          }
         }
 
-        return { n: N, nGround: N_GROUND, px, py, pz, cr, cg, cb, t0, gid, buildDone };
+        return { n: N, nGround: N_GROUND, px, py, pz, cr, cg, cb, t0, gid, buildDone, giftFaces };
       }
 
       // ---------------------------------------------------------- fast renderer
@@ -606,7 +637,136 @@
         }
       }
 
-      function renderTree(scene, t, angle, showAllGround) {
+      function drawGiftDecals(giftFaces, targetObj, angle, tNow, opacity) {
+        if (!targetObj || !targetObj.decalAlpha || opacity <= 0.01) return;
+        const { decalR, decalG, decalB, decalAlpha, decalW, decalH } = targetObj;
+        const aspect = decalW / decalH;
+        const ca = Math.cos(angle);
+        const sa = Math.sin(angle);
+        const invFocal = 1.0 / FOCAL;
+        const wm1 = decalW - 1;
+        const hm1 = decalH - 1;
+
+        // World up (0, 1, 0) in camera space is constant across Y-rotations
+        const cvx = 0;
+        const cvy = COS_TILT;
+        const cvz = SIN_TILT;
+
+        for (let fi = 0; fi < giftFaces.length; fi++) {
+          const f = giftFaces[fi];
+          const fade = Math.min(1.0, (tNow - f.tAppear) / 0.35) * opacity;
+          if (fade <= 0.01) continue;
+
+          // Transform center, normal, and U-axis to camera space
+          const rxC = f.cx * ca + f.cz * sa;
+          const rzC = -f.cx * sa + f.cz * ca;
+          const ccx = rxC;
+          const ccy = f.cy * COS_TILT - rzC * SIN_TILT;
+          const ccz = f.cy * SIN_TILT + rzC * COS_TILT;
+
+          const rxN = f.nx * ca + f.nz * sa;
+          const rzN = -f.nx * sa + f.nz * ca;
+          const cnx = rxN;
+          const cny = -rzN * SIN_TILT;
+          const cnz = rzN * COS_TILT;
+
+          const vx = -ccx;
+          const vy = -ccy;
+          const vz = CAM_DIST - ccz;
+          const vLen = Math.hypot(vx, vy, vz) || 1e-6;
+          const facing = (cnx * vx + cny * vy + cnz * vz) / vLen;
+          if (facing <= 0.18) continue;
+          const faceAlpha = fade * Math.min(1.0, (facing - 0.18) / 0.22);
+
+          const rxU = f.ux * ca + f.uz * sa;
+          const rzU = -f.ux * sa + f.uz * ca;
+          const cux = rxU;
+          const cuy = -rzU * SIN_TILT;
+          const cuz = rzU * COS_TILT;
+
+          const lw = Math.min(f.faceW * 0.80, f.availH * aspect);
+          const lh = lw / aspect;
+          const hlw = lw * 0.5;
+          const hlh = lh * 0.5;
+          const invLw = 1.0 / lw;
+          const invLh = 1.0 / lh;
+
+          // Project 4 corners for a tight screen bounding box
+          let minX = W, maxX = -1, minY = H, maxY = -1;
+          for (let su = -1; su <= 1; su += 2) {
+            for (let sv = -1; sv <= 1; sv += 2) {
+              const px = ccx + cux * (su * hlw) + cvx * (sv * hlh);
+              const py = ccy + cuy * (su * hlw) + cvy * (sv * hlh);
+              const pz = ccz + cuz * (su * hlw) + cvz * (sv * hlh);
+              const k = FOCAL / (CAM_DIST - pz);
+              const sx = HALF_W + px * k;
+              const sy = HALF_H - py * k;
+              if (sx < minX) minX = sx;
+              if (sx > maxX) maxX = sx;
+              if (sy < minY) minY = sy;
+              if (sy > maxY) maxY = sy;
+            }
+          }
+
+          const x0 = Math.max(0, Math.floor(minX));
+          const x1 = Math.min(W - 1, Math.ceil(maxX));
+          const y0 = Math.max(0, Math.floor(minY));
+          const y1 = Math.min(H - 1, Math.ceil(maxY));
+          if (x1 <= x0 || y1 <= y0) continue;
+
+          // Ray-plane intersection: O = (0, 0, CAM_DIST), D = (dx, dy, -1)
+          const num = ccx * cnx + ccy * cny + (ccz - CAM_DIST) * cnz;
+
+          for (let y = y0; y <= y1; y++) {
+            const dy = (HALF_H - y) * invFocal;
+            const gy = (y * INV_CH) | 0;
+            const cellRow = gy * COLS;
+            const rowOff = y * W;
+            const denomY = dy * cny - cnz;
+
+            for (let x = x0; x <= x1; x++) {
+              const cellZVal = cellZ[cellRow + ((x * INV_CW) | 0)];
+              if (cellZVal < -1e8) continue;
+
+              const dx = (x - HALF_W) * invFocal;
+              const denom = dx * cnx + denomY;
+              if (Math.abs(denom) < 1e-6) continue;
+              const tHit = num / denom;
+              const zHit = CAM_DIST - tHit;
+              if (zHit < cellZVal - 0.045) continue;
+
+              const px = tHit * dx - ccx;
+              const py = tHit * dy - ccy;
+              const pz = zHit - ccz;
+              const u = (px * cux + py * cuy + pz * cuz) * invLw + 0.5;
+              if (u < 0 || u > 1) continue;
+              const v = 0.5 - (px * cvx + py * cvy + pz * cvz) * invLh;
+              if (v < 0 || v > 1) continue;
+
+              const ix = Math.round(u * wm1);
+              const iy = Math.round(v * hm1);
+              const di = iy * decalW + ix;
+              const aVal = decalAlpha[di] * faceAlpha;
+              if (aVal <= 0.05) continue;
+
+              let sh = 0.76 + 0.24 * ((zHit + 2.2) / 4.4);
+              if (sh < 0.76) sh = 0.76;
+              else if (sh > 1.0) sh = 1.0;
+
+              const invA = 1.0 - aVal;
+              const b = (rowOff + x) * 4;
+              const r = frameBytes[b]     * invA + decalR[di] * sh * aVal;
+              const g = frameBytes[b + 1] * invA + decalG[di] * sh * aVal;
+              const bl = frameBytes[b + 2] * invA + decalB[di] * sh * aVal;
+              frameBytes[b]     = r > 255 ? 255 : r | 0;
+              frameBytes[b + 1] = g > 255 ? 255 : g | 0;
+              frameBytes[b + 2] = bl > 255 ? 255 : bl | 0;
+            }
+          }
+        }
+      }
+
+      function renderTree(scene, t, angle, showAllGround, targetObj) {
         cellZ.fill(-1e9);
         cellGid.fill(-1);
 
@@ -640,6 +800,9 @@
           }
         }
         expandCellsToBuffer(frame32);
+        if (targetObj) {
+          drawGiftDecals(scene.giftFaces, targetObj, angle, t, 1.0);
+        }
         drawSnow(angle, 1.0);
       }
 
@@ -796,6 +959,86 @@
           return ra !== rb ? ra - rb : angArr[a] - angArr[b];
         });
 
+        // Extract cropped, de-fringed foreground emblem for gift-box decals
+        let decalR = null, decalG = null, decalB = null, decalAlpha = null;
+        let decalW = 0, decalH = 0;
+        const totalPx = W * H;
+        const diffArr = new Float32Array(totalPx);
+        let maxDiff = 0;
+        for (let i = 0; i < totalPx; i++) {
+          const o = i * 4;
+          const d = Math.hypot(
+            crispBytes[o] - cornerR,
+            crispBytes[o + 1] - cornerG,
+            crispBytes[o + 2] - cornerB
+          );
+          diffArr[i] = d;
+          if (d > maxDiff) maxDiff = d;
+        }
+        if (maxDiff > 40.0) {
+          const invNorm = 1.0 / (maxDiff * 0.82);
+          let minX = W, maxX = -1, minY = H, maxY = -1, fgCount = 0;
+          for (let y = 0; y < H; y++) {
+            const rowOff = y * W;
+            for (let x = 0; x < W; x++) {
+              const aVal = (diffArr[rowOff + x] - 18.0) * invNorm;
+              if (aVal > 0.15) {
+                fgCount++;
+                if (x < minX) minX = x;
+                if (x > maxX) maxX = x;
+                if (y < minY) minY = y;
+                if (y > maxY) maxY = y;
+              }
+            }
+          }
+          const frac = fgCount / totalPx;
+          if (frac > 0.002 && frac < 0.85 && maxX >= minX && maxY >= minY) {
+            decalW = maxX - minX + 1;
+            decalH = maxY - minY + 1;
+            const dLen = decalW * decalH;
+            decalR = new Float32Array(dLen);
+            decalG = new Float32Array(dLen);
+            decalB = new Float32Array(dLen);
+            decalAlpha = new Float32Array(dLen);
+            for (let y = 0; y < decalH; y++) {
+              const sy = minY + y;
+              for (let x = 0; x < decalW; x++) {
+                const sx = minX + x;
+                const si = sy * W + sx;
+                const di = y * decalW + x;
+                let a = (diffArr[si] - 18.0) * invNorm;
+                if (a < 0) a = 0;
+                else if (a > 1) a = 1;
+                decalAlpha[di] = a;
+                const o = si * 4;
+                const invDen = 1.0 / Math.max(a, 0.08);
+                const invA = 1.0 - a;
+                const ur = (crispBytes[o] - cornerR * invA) * invDen;
+                const ug = (crispBytes[o + 1] - cornerG * invA) * invDen;
+                const ub = (crispBytes[o + 2] - cornerB * invA) * invDen;
+                decalR[di] = ur < 0 ? 0 : ur > 255 ? 255 : ur;
+                decalG[di] = ug < 0 ? 0 : ug > 255 ? 255 : ug;
+                decalB[di] = ub < 0 ? 0 : ub > 255 ? 255 : ub;
+              }
+            }
+          } else {
+            // Full-bleed photo fallback: stamp miniature photo directly onto gift faces
+            decalW = W;
+            decalH = H;
+            decalR = new Float32Array(totalPx);
+            decalG = new Float32Array(totalPx);
+            decalB = new Float32Array(totalPx);
+            decalAlpha = new Float32Array(totalPx);
+            decalAlpha.fill(1.0);
+            for (let i = 0; i < totalPx; i++) {
+              const o = i * 4;
+              decalR[i] = crispBytes[o];
+              decalG[i] = crispBytes[o + 1];
+              decalB[i] = crispBytes[o + 2];
+            }
+          }
+        }
+
         return {
           crispBytes,
           crisp32,
@@ -809,6 +1052,12 @@
           fgOrder: Int32Array.from(fgList),
           bgOrder: Int32Array.from(bgList),
           nFg: fgList.length,
+          decalR,
+          decalG,
+          decalB,
+          decalAlpha,
+          decalW,
+          decalH,
         };
       }
 
@@ -1268,18 +1517,18 @@
             state.phase = "TREE_HOLD";
             state.t = 0.0;
           }
-          renderTree(scene, buildT, state.angle, state.cycle > 0);
+          renderTree(scene, buildT, state.angle, state.cycle > 0, target);
           return;
         }
 
         if (!target) {
-          renderTree(scene, scene.buildDone + 1.0, state.angle, false);
+          renderTree(scene, scene.buildDone + 1.0, state.angle, false, null);
           return;
         }
 
         if (ph === "TREE_HOLD") {
           if (state.t < TREE_HOLD_SEC) {
-            renderTree(scene, scene.buildDone + 1.0, state.angle, false);
+            renderTree(scene, scene.buildDone + 1.0, state.angle, false, target);
             return;
           }
           startMorphToImg();
@@ -1291,6 +1540,12 @@
           if (state.t < VORTEX_IN_SEC) {
             const p = state.t / VORTEX_IN_SEC;
             renderVortexMorph(morphInView, scene.gid, p, 1.0, 0.0, 1.0, -1);
+            if (p < 0.14) {
+              drawGiftDecals(
+                scene.giftFaces, target, state.angle, scene.buildDone + 1.0,
+                1.0 - p / 0.14
+              );
+            }
             drawSnow(state.angle, 1.0 - 0.18 * p);
             return;
           }
@@ -1331,7 +1586,7 @@
           state.cycle += 1;
           state.phase = "BUILD";
           state.t = 0.15;
-          renderTree(scene, state.t, state.angle, true);
+          renderTree(scene, state.t, state.angle, true, target);
         }
       }
 

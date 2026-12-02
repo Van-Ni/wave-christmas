@@ -45,7 +45,7 @@ GIFTS = [
     (200, 1.20, (.55, .42, .50), 25, (150, 100, 210), GOLD, 0.00),
     (250, 1.05, (.42, .55, .42), -15, (60, 170, 90), RED, 0.25),
     (320, 1.30, (.60, .40, .50), 40, RED, GOLD, 0.50),
-    (10, 1.20, (.45, .35, .45), 10, (60, 100, 230), RED, 0.75),
+    (10, 1.20, (.45, .35, .45), 10, (0, 64, 255), GOLD, 0.75),
     (80, 1.25, (.50, .45, .50), -30, (235, 120, 40), GOLD, 1.00),
     (140, 1.10, (.38, .30, .38), 20, RED, GOLD, 1.25),
 ]
@@ -89,6 +89,7 @@ class Cloud:
     def __init__(self):
         self._p, self._c, self._t = [], [], []
         self.n_ground = 0
+        self.gift_faces: list[tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, float, float, float]] = []
 
     def add(self, pts, color, t0):
         pts = np.asarray(pts, float).reshape(-1, 3)
@@ -160,14 +161,17 @@ def build_scene():
             star.append((x * .19, cy + y * .19, rng.uniform(-.04, .04)))
     cloud.add(star, (255, 215, 80), 4.2)
 
-    # gifts: boxes, crossed ribbons and a bow
+    # gifts: boxes with top-lid ribbons & bows, plus side-face decal quads for the logo
     for deg, dist, size, yaw, color, rib, delay in GIFTS:
         a, y = math.radians(deg), math.radians(yaw)
         sx, sy, sz = size
         base = np.array([dist * math.cos(a), BASE_Y + sy / 2, dist * math.sin(a)])
         pts, nrm = box_surface(size, 3200)
         w = .06 * (sx + sz) / 1.0
-        is_rib = ((np.abs(pts[:, 0]) < w) & (nrm[:, 0] == 0)) | ((np.abs(pts[:, 2]) < w) & (nrm[:, 2] == 0))
+        # Crossed ribbon on top lid + thin lid band around top rim, leaving sides clean for the logo
+        is_top_cross = (nrm[:, 1] != 0) & ((np.abs(pts[:, 0]) < w) | (np.abs(pts[:, 2]) < w))
+        is_lid_band = (nrm[:, 1] == 0) & (pts[:, 1] > sy * 0.34)
+        is_rib = is_top_cross | is_lid_band
         col = np.where(is_rib[:, None], np.array(rib, float), np.array(color, float))
         col = col * rng.uniform(.85, 1.1, (len(pts), 1))
         t0 = 5.4 + delay + (pts[:, 1] / sy + .5) * .4 + is_rib * .35
@@ -175,6 +179,25 @@ def build_scene():
         for sgn in (-1, 1):
             bow = sphere((sgn * .07, sy / 2 + .03, 0), .055, 40)
             cloud.add(rot_y(bow, y) + base, rib, 6.6 + delay)
+
+        # Store 4 side-face local frames in world space for perspective-projected logo decals
+        y_off = -sy * 0.06
+        avail_h = sy * 0.62
+        for face_axis, sign in ((2, 1), (2, -1), (0, 1), (0, -1)):
+            face_w = sx if face_axis == 2 else sz
+            if face_axis == 2:
+                loc_c = np.array([[0.0, y_off, sign * (sz * 0.5 + 0.012)]])
+                loc_n = np.array([[0.0, 0.0, float(sign)]])
+                loc_u = np.array([[float(sign), 0.0, 0.0]])
+            else:
+                loc_c = np.array([[sign * (sx * 0.5 + 0.012), y_off, 0.0]])
+                loc_n = np.array([[float(sign), 0.0, 0.0]])
+                loc_u = np.array([[0.0, 0.0, float(-sign)]])
+            wc = (rot_y(loc_c, y)[0] + base).astype(np.float32)
+            wn = rot_y(loc_n, y)[0].astype(np.float32)
+            wu = rot_y(loc_u, y)[0].astype(np.float32)
+            wv = np.array([0.0, 1.0, 0.0], dtype=np.float32)
+            cloud.gift_faces.append((wc, wn, wu, wv, face_w, avail_h, 5.4 + delay + 0.55))
 
     return cloud.finish()
 
@@ -316,11 +339,13 @@ def smoothstep(x):
 
 
 def rasterize_cells(
-    sx, sy, cz, col_pts, gid_pts, shade_blend: float | np.ndarray = 0.0
+    sx, sy, cz, col_pts, gid_pts, shade_blend: float | np.ndarray = 0.0,
+    cell_z_out: np.ndarray | None = None,
 ):
     """Depth-sort screen points into the character grid and expand to an HxWx3 image.
 
     shade_blend=0 uses full 3D depth shading (tree); shade_blend=1 uses full true colors (logo).
+    If cell_z_out is provided (shape ROWS*COLS float32), it is filled with per-cell winning Z.
     """
     order = np.argsort(cz)                                   # far -> near
     sx_s, sy_s = sx[order], sy[order]
@@ -339,9 +364,13 @@ def rasterize_cells(
 
     gid = np.full(ROWS * COLS, -1, np.int8)
     col = np.zeros((ROWS * COLS, 3), np.uint8)
+    if cell_z_out is not None:
+        cell_z_out.fill(-1e9)
     if len(w_idx):
         gid[hit] = gid_pts[w_idx]
         z_hit = cz[w_idx]
+        if cell_z_out is not None:
+            cell_z_out[hit] = z_hit
         depth_shade = np.clip(0.45 + 0.55 * (z_hit + 2.2) / 4.4, 0.45, 1.0)
         if isinstance(shade_blend, np.ndarray):
             sb = shade_blend[w_idx]
@@ -358,6 +387,93 @@ def rasterize_cells(
     mask4 = GL[gid2d]
     out = np.where(mask4[..., None], col2d[:, :, None, None, :], bg2d[:, :, None, None, :])
     return out.transpose(0, 2, 1, 3, 4).reshape(H, W, 3)
+
+
+def draw_gift_decals(img, cell_z2d, gift_faces, target, angle, t_now, opacity=1.0):
+    """Project the crisp foreground logo onto visible gift-box side faces with Z occlusion."""
+    if target is None or target.decal_alpha is None or target.decal_rgb is None or opacity <= 0.01:
+        return
+    decal_alpha = target.decal_alpha
+    decal_rgb = target.decal_rgb
+    dh, dw = decal_alpha.shape
+    aspect = dw / float(dh)
+    origin = np.array([0.0, 0.0, CAM_DIST], dtype=np.float32)
+
+    for wc, wn, wu, wv, face_w, avail_h, t_app in gift_faces:
+        fade = min(1.0, (t_now - t_app) / 0.35) * opacity
+        if fade <= 0.01:
+            continue
+        cvecs = to_camera(np.stack([wc, wn, wu, wv], axis=0), angle)
+        cc, cn, cu, cv = cvecs[0], cvecs[1], cvecs[2], cvecs[3]
+        view = origin - cc
+        facing = float(np.dot(cn, view) / (np.linalg.norm(view) + 1e-6))
+        if facing <= 0.18:
+            continue
+        face_alpha = fade * min(1.0, (facing - 0.18) / 0.22)
+
+        lw = min(face_w * 0.80, avail_h * aspect)
+        lh = lw / aspect
+        half_u = cu * (lw * 0.5)
+        half_v = cv * (lh * 0.5)
+        corners = np.stack([
+            cc - half_u + half_v,
+            cc + half_u + half_v,
+            cc - half_u - half_v,
+            cc + half_u - half_v,
+        ], axis=0)
+        csx, csy, _ = project_cam(corners)
+        x0 = max(0, math.floor(float(csx.min())))
+        x1 = min(W - 1, math.ceil(float(csx.max())))
+        y0 = max(0, math.floor(float(csy.min())))
+        y1 = min(H - 1, math.ceil(float(csy.max())))
+        if x1 <= x0 or y1 <= y0:
+            continue
+
+        xs_g = np.arange(x0, x1 + 1, dtype=np.float32)
+        ys_g = np.arange(y0, y1 + 1, dtype=np.float32)
+        dx = (xs_g - np.float32(W * 0.5)) / np.float32(FOCAL)
+        dy = (np.float32(H * 0.5) - ys_g) / np.float32(FOCAL)
+        num = np.float32(np.dot(cc - origin, cn))
+        denom = dx[None, :] * cn[0] + dy[:, None] * cn[1] - cn[2]
+        t_hit = num / np.where(np.abs(denom) < 1e-6, np.float32(-1e-6), denom)
+
+        px = t_hit * dx[None, :] - cc[0]
+        py = t_hit * dy[:, None] - cc[1]
+        z_hit = np.float32(CAM_DIST) - t_hit
+        pz = z_hit - cc[2]
+
+        u = (px * cu[0] + py * cu[1] + pz * cu[2]) / np.float32(lw) + np.float32(0.5)
+        v = np.float32(0.5) - (px * cv[0] + py * cv[1] + pz * cv[2]) / np.float32(lh)
+        inside = (u >= 0.0) & (u <= 1.0) & (v >= 0.0) & (v <= 1.0)
+        if not np.any(inside):
+            continue
+
+        cz_grid = cell_z2d[
+            ys_g.astype(np.int32)[:, None] // CH,
+            xs_g.astype(np.int32)[None, :] // CW,
+        ]
+        vis_m = inside & (cz_grid > -1e8) & (z_hit >= cz_grid - np.float32(0.045))
+        if not np.any(vis_m):
+            continue
+
+        ix = np.clip((u[vis_m] * (dw - 1)).round().astype(np.int32), 0, dw - 1)
+        iy = np.clip((v[vis_m] * (dh - 1)).round().astype(np.int32), 0, dh - 1)
+        a_val = decal_alpha[iy, ix] * np.float32(face_alpha)
+        keep = a_val > np.float32(0.05)
+        if not np.any(keep):
+            continue
+
+        ry_i, rx_i = np.nonzero(vis_m)
+        ry_i, rx_i = ry_i[keep] + y0, rx_i[keep] + x0
+        a_k = a_val[keep][:, None]
+        z_k = z_hit[vis_m][keep]
+        sh = np.clip(0.76 + 0.24 * (z_k + 2.2) / 4.4, 0.76, 1.0)[:, None]
+        src_col = decal_rgb[iy[keep], ix[keep]] * sh
+        dst_col = img[ry_i, rx_i].astype(np.float32)
+        img[ry_i, rx_i] = np.clip(dst_col * (1.0 - a_k) + src_col * a_k, 0.0, 255.0).astype(np.uint8)
+
+
+_CELL_Z_BUF = np.empty(ROWS * COLS, dtype=np.float32)
 
 
 def draw_snow(img, snow, angle, alpha=1.0):
@@ -381,7 +497,7 @@ def draw_snow(img, snow, angle, alpha=1.0):
                 img[yy, xx] = (img[yy, xx] * inv + v[m, None] * a).astype(np.uint8)
 
 
-def render_tree(scene, snow, t, angle, show_all_ground=False):
+def render_tree(scene, snow, t, angle, show_all_ground=False, target=None, decal_opacity=1.0):
     """Render the Christmas tree scene at build time t and rotation angle."""
     if show_all_ground:
         mask = scene.t0 <= t
@@ -391,7 +507,14 @@ def render_tree(scene, snow, t, angle, show_all_ground=False):
         vis = np.nonzero(scene.t0 <= t)[0]
     cam = to_camera(scene.pos[vis], angle)
     sx, sy, cz = project_cam(cam)
-    img = rasterize_cells(sx, sy, cz, scene.col[vis], scene.gid[vis], shade_blend=0.0)
+    img = rasterize_cells(
+        sx, sy, cz, scene.col[vis], scene.gid[vis], shade_blend=0.0, cell_z_out=_CELL_Z_BUF,
+    )
+    if target is not None and decal_opacity > 0.01:
+        draw_gift_decals(
+            img, _CELL_Z_BUF.reshape(ROWS, COLS), scene.gift_faces,
+            target, angle, t, opacity=decal_opacity,
+        )
     draw_snow(img, snow, angle)
     return img
 
@@ -473,6 +596,30 @@ class ImageTarget:
         self.ascii_img = rasterize_cells(sx0, sy0, cz0, self.col, gid_settled, shade_blend=1.0)
         self.ascii_f = self.ascii_img.astype(np.float32)
 
+        # Extract cropped, de-fringed foreground emblem for gift-box decals
+        self.decal_rgb: np.ndarray | None = None
+        self.decal_alpha: np.ndarray | None = None
+        px_diff = np.linalg.norm(self.rgb_f - corner_bg[None, None, :], axis=2)
+        max_diff = float(px_diff.max())
+        if max_diff > 40.0:
+            raw_a = np.clip((px_diff - 18.0) / (max_diff * 0.82), 0.0, 1.0).astype(np.float32)
+            fg_m = raw_a > 0.15
+            frac = float(fg_m.mean())
+            if 0.002 < frac < 0.85:
+                ys, xs = np.nonzero(fg_m)
+                y0, y1 = int(ys.min()), int(ys.max()) + 1
+                x0, x1 = int(xs.min()), int(xs.max()) + 1
+                crop_a = raw_a[y0:y1, x0:x1]
+                crop_rgb = self.rgb_f[y0:y1, x0:x1]
+                # Un-premultiply background color on anti-aliased edges to eliminate color halo
+                denom = np.maximum(crop_a[..., None], np.float32(0.08))
+                unpremul = (crop_rgb - corner_bg[None, None, :] * (1.0 - crop_a[..., None])) / denom
+                self.decal_rgb = np.clip(unpremul, 0.0, 255.0).astype(np.float32)
+                self.decal_alpha = crop_a
+            else:
+                self.decal_rgb = self.rgb_f
+                self.decal_alpha = np.ones((H, W), dtype=np.float32)
+
 
 def pair_tree_to_image(src_cam, target):
     """Pair N camera-space tree points to N image target points for a coherent vortex morph.
@@ -512,7 +659,7 @@ def pair_tree_to_image(src_cam, target):
 
 def render_vortex_morph(src_cam, src_col, dst_cam, dst_col, delay, gid,
                         progress, swirl_dir=1.0, shade_from=0.0, shade_to=1.0,
-                        fade_after_idx=None):
+                        fade_after_idx=None, cell_z_out: np.ndarray | None = None):
     """Render one frame of the 3D spiral-vortex particle morph."""
     span = np.float32(0.66)
     u = smoothstep((np.float32(progress) - delay) / span)
@@ -550,7 +697,7 @@ def render_vortex_morph(src_cam, src_col, dst_cam, dst_col, delay, gid,
     k = np.float32(FOCAL) / (np.float32(CAM_DIST) - rz)
     sx = np.float32(W * 0.5) + rx * k
     sy = np.float32(H * 0.5) - ry * k
-    return rasterize_cells(sx, sy, rz, col, gid, shade_blend=sb)
+    return rasterize_cells(sx, sy, rz, col, gid, shade_blend=sb, cell_z_out=cell_z_out)
 
 
 def render_light_sweep(from_f, to_f, progress, reverse=False):
@@ -753,7 +900,7 @@ def main():
                 state.t = 0.0
             return render_tree(
                 scene, snow, build_t, state.angle,
-                show_all_ground=(state.cycle > 0),
+                show_all_ground=(state.cycle > 0), target=target,
             )
 
         if target is None:
@@ -761,7 +908,9 @@ def main():
 
         if ph == "TREE_HOLD":
             if state.t < TREE_HOLD_SEC:
-                return render_tree(scene, snow, scene.build_done + 1.0, state.angle)
+                return render_tree(
+                    scene, snow, scene.build_done + 1.0, state.angle, target=target,
+                )
             start_morph_to_img()
             ph = state.phase
 
@@ -774,7 +923,14 @@ def main():
                 img = render_vortex_morph(
                     m.src_cam, m.src_col, m.dst_cam, m.dst_col,
                     m.delay, scene.gid, p, swirl_dir=1.0, shade_from=0.0, shade_to=1.0,
+                    cell_z_out=_CELL_Z_BUF if p < 0.14 else None,
                 )
+                if p < 0.14:
+                    draw_gift_decals(
+                        img, _CELL_Z_BUF.reshape(ROWS, COLS), scene.gift_faces,
+                        target, state.angle, scene.build_done + 1.0,
+                        opacity=1.0 - p / 0.14,
+                    )
                 draw_snow(img, snow, state.angle, alpha=1.0 - 0.18 * p)
                 return img
             if m is not None and state.t < MORPH_TO_IMG_SEC:
