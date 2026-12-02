@@ -1,0 +1,1357 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <title>Christmas Tree — 3D ASCII Morph</title>
+  <style>
+    :root {
+      color-scheme: dark;
+    }
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+    html, body {
+      width: 100%;
+      height: 100%;
+      background: #000;
+      color: #e6ecff;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+      overflow: hidden;
+      user-select: none;
+      -webkit-user-select: none;
+    }
+    .stage {
+      width: 100%;
+      height: 100%;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 14px;
+      padding: 12px;
+      background: radial-gradient(circle at center, #060a18 0%, #000000 72%);
+    }
+    .canvas-wrap {
+      position: relative;
+      width: min(88vmin, 805px);
+      height: min(88vmin, 805px);
+      border-radius: 10px;
+      overflow: hidden;
+      box-shadow: 0 0 60px rgba(0, 54, 255, 0.16), 0 0 0 1px rgba(255, 255, 255, 0.08);
+      background: #000;
+    }
+    canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+      image-rendering: auto;
+    }
+    .drop-hint {
+      position: absolute;
+      inset: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background: rgba(0, 30, 140, 0.65);
+      border: 2px dashed rgba(255, 255, 255, 0.75);
+      border-radius: 10px;
+      font-size: 16px;
+      letter-spacing: 0.04em;
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.18s ease;
+    }
+    .canvas-wrap.dragover .drop-hint {
+      opacity: 1;
+    }
+    .controls {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      opacity: 0.72;
+      transition: opacity 0.25s ease;
+    }
+    .controls:hover, .controls:focus-within {
+      opacity: 1;
+    }
+    .btn {
+      appearance: none;
+      border: 1px solid rgba(255, 255, 255, 0.16);
+      background: rgba(16, 22, 38, 0.75);
+      color: #e6ecff;
+      padding: 6px 12px;
+      border-radius: 999px;
+      font: inherit;
+      font-size: 12px;
+      cursor: pointer;
+      backdrop-filter: blur(8px);
+      transition: background 0.15s ease, border-color 0.15s ease, transform 0.1s ease;
+    }
+    .btn:hover {
+      background: rgba(34, 52, 110, 0.85);
+      border-color: rgba(120, 165, 255, 0.55);
+    }
+    .btn:active {
+      transform: scale(0.96);
+    }
+    .btn kbd {
+      display: inline-block;
+      margin-left: 5px;
+      padding: 0 5px;
+      border-radius: 4px;
+      background: rgba(255, 255, 255, 0.12);
+      font-size: 10px;
+      color: #b7c8ff;
+    }
+    .phase-pill {
+      padding: 6px 11px;
+      border-radius: 999px;
+      font-size: 11px;
+      color: #9fb3e8;
+      background: rgba(255, 255, 255, 0.05);
+      border: 1px solid rgba(255, 255, 255, 0.08);
+    }
+    @media (max-width: 520px) {
+      .btn kbd { display: none; }
+      .btn { padding: 6px 10px; font-size: 11px; }
+    }
+  </style>
+</head>
+<body>
+  <main class="stage">
+    <div class="canvas-wrap" id="canvasWrap">
+      <canvas id="screen" width="805" height="805" aria-label="3D Christmas Tree ASCII Animation"></canvas>
+      <div class="drop-hint">Thả ảnh vào đây để chuyển hiệu ứng</div>
+    </div>
+    <div class="controls">
+      <button class="btn" id="btnPause" type="button">Tạm dừng<kbd>Space</kbd></button>
+      <button class="btn" id="btnReplay" type="button">Phát lại<kbd>R</kbd></button>
+      <button class="btn" id="btnNext" type="button">Pha tiếp<kbd>N</kbd></button>
+      <button class="btn" id="btnUpload" type="button">Đổi ảnh</button>
+      <input type="file" id="fileInput" accept="image/*" hidden />
+      <span class="phase-pill" id="phaseLabel">Dựng cây thông</span>
+    </div>
+  </main>
+
+  <script>
+    (() => {
+      "use strict";
+
+      // --------------------------------------------------------- configuration
+      const W = 805;
+      const H = 805;
+      const CW = 5;
+      const CH = 7;
+      const COLS = (W / CW) | 0;       // 161
+      const ROWS = (H / CH) | 0;       // 115
+      const N_CELLS = ROWS * COLS;     // 18,515
+      const NSNOW = 380;
+
+      const DEFAULT_IMAGE = "logo.png";
+      const FALLBACK_LOGO_DATA_URL = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAlkAAAJZCAYAAACa+CBHAAAQAElEQVR4AezdP4xtyV0n8AMxCG8GEXZgUg9eacn8R2xmJA8RrGTErASBI2YsQea/m4HkGUcOFsmDjLTriBlpybAYO3OweJziAG+0m+HVknv7O296pl+/vveee6tOnao6HzT9uvveU1W/+vyuud93zul+v7z8h1/8wgcDrwGvAa8BrwGvAa8Br4G6r4FfXvwfAQIECBDoSkAxBOYQELLm6KNdECBAgAABAp0JCFmdNUQ5BEoEjCVAgACBfgSErH56oRICBAgQIEBgIgEh671m+oMAAQIECBAgUFdAyKrraTYCBAgQIFBHwCzDCwhZw7fQBggQIECAAIEeBYSsHruiJgIESgSMJUCAQBcCQlYXbVAEAQIECBAgMJuAkDVbR0v2YywBAgQIECBQTUDIqkZpIgIECBAgQKC2wMjzCVkjd0/tBAgQIECAQLcCQla3rVEYAQIESgSMJUBgbwEha+8OWJ8AAQIECBCYUkDImrKtNlUiYCwBAgQIEKghIGTVUDQHAQIECBAgQOCRQMWQ9Whm3xIgQIAAAQIEDiwgZB24+bZOgACB6QVskMCOAkLWjviWJkCAAAECBOYVELLm7a2dESgRMJYAAQIECgWErEJAwwkQIECAAAECTwkIWU+plDxmLAECBAgQIEDgTkDIukPwHwECBAgQmFnA3vYRELL2cbcqAQIECBAgMLmAkDV5g22PAIESAWMJECBwu4CQdbudkQQIECBAgACBkwJC1kkaT5QIGEuAAAECBI4uIGQd/RVg/wQIECBA4BgCzXcpZDUntyABAgQIECBwBAEh6whdtkcCBAiUCBhLgMBNAkLWTWwGESBAgAABAgTOCwhZ5308S6BEwFgCBAgQOLCAkHXg5ts6AQIECBAgsJ1AnyFru/2amQABAgQIECDQREDIasJsEQIECBAYXUD9BK4VELKuFXM8AQIECBAgQGCFgJC1AskhBAiUCBhLgACBYwoIWcfsu10TIECAAAECGwsIWRsDl0xvLAECBAgQIDCugJA1bu9UToAAAQIEWgtY7woBIesKLIcSIECAAAECBNYKCFlrpRxHgACBEgFjCRA4nICQdbiW2zABAgQIECDQQkDIaqFsjRIBYwkQIECAwJACQtaQbVM0AQIECBAgsJ/AupWFrHVOjiJAgAABAgQIXCUgZF3F5WACBAgQKBEwlsCRBISsI3XbXgkQIECAAIFmAkJWM2oLESgRMJYAAQIERhMQskbrmHoJECBAgACBIQSmD1lDdEGRBAgQIECAwHQCQtZ0LbUhAgQIEOhcQHkHERCyDtJo2yRAgAABAgTaCghZbb2tRoBAiYCxBAgQGEhAyBqoWUolQIAAAQIExhEQssbpVUmlxhIgQIAAAQKNBYSsxuCWI0CAAAECBCIw/4eQNX+P7ZAAAQIECBDYQUDI2gHdkgQIECgRMJYAgTEEhKwx+qRKAgQIECBAYDABIWuwhim3RMBYAgQIECDQTkDIamdtJQIECBAgQOBAAqtC1oE8bJUAAQIECBAgUEVAyKrCaBICBAgQaCxgOQLdCwhZ3bdIgQQIECBAgMCIAkLWiF1TM4ESAWMJECBAoImAkNWE2SIECBAgQIDA0QSErPUddyQBAgQIECBAYLWAkLWayoEECBAgQKA3AfX0LCBk9dwdtREgQIAAAQLDCghZw7ZO4QQIlAgYS4AAga0FhKythc1PgAABAgQIHFJAyDpk20s2bSwBAgQIECCwRkDIWqPkGAIECBAgQKBfgU4rE7I6bYyyCBAgQIAAgbEFhKyx+6d6AgQIlAgYS4DAhgJC1oa4piZAgAABAgSOKyBkHbf3dl4iYCwBAgQIELggIGRdAPI0AQIECBAgQOAWgdYh65YajSFAgAABAgQIDCcgZA3XMgUTIECAQF0BsxHYRkDI2sbVrAQIECBAgMDBBYSsg78AbJ9AiYCxBAgQIHBaQMg6beMZAgQIECBAgMDNAkLWzXQlA40lQIAAAQIEZhcQsmbvsP0RIECAAIE1Ao6pLiBkVSc1IQECBAgQIEBgWYQsrwICBAiUCRhNgACBJwWErCdZPEiAAAECBAgQKBMQssr8jC4RMJYAAQIECEwsIGRN3FxbI0CAAAECBK4TqHm0kFVT01wECBAgQIAAgfcFhKz3IXwiQIAAgRIBYwkQeCwgZD0W8T0BAgQIECBAoIKAkFUB0RQESgSMJUCAAIE5BYSsOftqVwQIECBAgMDOAgOHrJ3lLE+AAAECBAgQOCMgZJ3B8RQBAgQIELhKwMEEHggIWQ8wfEmAAAECBAgQqCUgZNWSNA8BAiUCxhIgQGA6ASFrupbaEAECBAgQINCDgJDVQxdKajCWAAECBAgQ6FJAyOqyLYoiQIAAAQLjCqj8mYCQ9czBnwQIECBAgACBqgJCVlVOkxEgQKBEwFgCBGYSELJm6qa9ECBAgAABAt0ICFndtEIhJQLGEiBAgACB3gSErN46oh4CBAgQIEBgBoFFyJqijTZBgAABAgQI9CYgZPXWEfUQIEDg6AL2T2ASASFrkkbaBgECBAgQINCXgJDVVz9UQ6BEwFgCBAgQ6EhAyOqoGUohQIAAAQIE5hEQstJLHwQIECBAgACBygJCVmVQ0xEgQIAAgRoC5hhfQMgav4d2QIAAAQIECHQoIGR12BQlESBQImAsAQIE+hAQsvrogyoIECBAgACByQSErMkaWrIdYwkQIECAAIF6AkJWPUszESBAgAABAnUFhp5NyBq6fYonQIAAAQIEehUQsnrtjLoIECBQImAsAQK7CwhZu7dAAQQIECBAgMCMAkLWjF21pxIBYwkQIECAQBUBIasKo0kIECBAgAABAs8L1AtZz8/rOwIECBAgQIDAoQWErEO33+YJECAwt4DdEdhTQMjaU9/aBAgQIECAwLQCQta0rbUxAiUCxhIgQIBAqYCQVSpoPAECBAgQIEDgCQEh6wmUkoeMJUCAAAECBAhEQMiKgg8CBAgQIDCvgJ3tJCBk7QRvWQIECBAgQGBuASFr7v7aHQECJQLGEiBAoEBAyCrAM5QAAQIECBAgcEpAyDol4/ESAWMJECBAgMDhBYSsw78EABAgQIAAgSMItN+jkNXe3IoECBAgQIDAAQSErAM02RYJECBQImAsAQK3CQhZt7kZRYAAAQIECBA4KyBkneXxJIESAWMJECBA4MgCQtaRu2/vBAgQIECAwGYCXYaszXZrYgIECBAgQIBAIwEhqxG0ZQgQIEBgaAHFE7haQMi6mswAAgQIECBAgMBlASHrspEjCBAoETCWAAECBxUQsg7aeNsmQIAAAQIEthUQsrb1LZndWAIECBAgQGBgASFr4OYpnQABAgQItBWw2jUCQtY1Wo4lQIAAAQIECKwUELJWQjmMAAECJQLGEiBwPAEh63g9t2MCBAgQIECggYCQ1QDZEiUCxhIgQIAAgTEFhKwx+6ZqAgQIECBAYC+BlesKWSuhHEaAAAECBAgQuEZAyLpGy7EECBAgUCJgLIFDCQhZh2q3zRIgQIAAAQKtBISsVtLWIVAiYCwBAgQIDCcgZA3XMgUTIECAAAECIwjMHrJG6IEaCRAgQIAAgQkFhKwJm2pLBAgQINCzgNqOIiBkHaXT9kmAAAECBAg0FRCymnJbjACBEgFjCRAgMJKAkDVSt9RKgAABAgQIDCMgZA3TqpJCjSVAgAABAgRaCwhZrcWtR4AAAQIECCzLAQyErAM02RYJECBAgACB9gJCVntzKxIgQKBEwFgCBAYRELIGaZQyCRAgQIAAgbEEhKyx+qXaEgFjCRAgQIBAQwEhqyG2pQgQIECAAIHjCKwJWcfRsFMCBAgQIECAQCUBIasSpGkIECBAoKWAtQj0LyBk9d8jFRIgQIAAAQIDCghZAzZNyQRKBIwlQIAAgTYCQlYbZ6sQIECAAAECBxMQslY33IEECBAgQIAAgfUCQtZ6K0cSIECAAIG+BFTTtYCQ1XV7FEeAAAECBAiMKiBkjdo5dRMgUCJgLAECBDYXELI2J7YAAQIECBAgcEQBIeuIXS/Zs7EECBAgQIDAKgEhaxWTgwgQIECAAIFeBXqtS8jqtTPqIkCAAAECBIYWELKGbp/iCRAgUCJgLAECWwoIWVvqmpsAAQIECBA4rICQddjW23iJgLEECBAgQOCSgJB1ScjzBAgQIECAAIEbBBqHrBsqNIQAAQIECBAgMKCAkDVg05RMgAABAhUFTEVgIwEhayNY0xIgQIAAAQLHFhCyjt1/uydQImAsAQIECJwRELLO4HiKAAECBAgQIHCrgJB1q1zJOGMJECBAgACB6QWErOlbbIMECBAgQOCygCPqCwhZ9U3NSIAAAQIECBBYhCwvAgIECBQJGEyAAIGnBYSsp108SoAAAQIECBAoEhCyivgMLhEwlgABAgQIzCwgZM3cXXsjQIAAAQIErhGoeqyQVZXTZAQIECBAgACBZwJC1jMHfxIgQIBAiYCxBAi8ICBkvUDiAQIECBAgQIBAuYCQVW5oBgIlAsYSIECAwKQCQtakjbUtAgQIECBAYF+BcUPWvm5WJ0CAAAECBAicFRCyzvJ4kgABAgQIrBdwJIGHAkLWQw1fEyBAgAABAgQqCQhZlSBNQ4BAiYCxBAgQmE9AyJqvp3ZEgAABAgQIdCAgZHXQhJISjCVAgAABAgT6FBCy+uyLqggQIECAwKgC6n5fQMh6H8InAgQIECBAgEBNASGrpqa5CBAgUCJgLAECUwkIWVO102YIECBAgACBXgSErF46oY4SAWMJECBAgEB3AkJWdy1REAECBAgQIDC+wLIIWTN00R4IECBAgACB7gSErO5aoiACBAgcW8DuCcwiIGTN0kn7IECAAAECBLoSELK6aodiCJQIGEuAAAECPQkIWT11Qy0ECBAgQIDANAJC1rIs03TTRggQIECAAIFuBISsblqhEAIECBAg8IGALyYQELImaKItECBAgAABAv0JCFn99URFBAiUCBhLgACBTgSErE4aoQwCBAgQIEBgLgEha65+luzGWAIECBAgQKCigJBVEdNUBAgQIECAQE2BsecSssbun+oJECBAgACBTgWErE4boywCBAiUCBhLgMD+AkLW/j1QAQECBAgQIDChgJA1YVNtqUTAWAIECBAgUEdAyKrjaBYCBAgQIECAwHMC1ULWc7P6hgABAgQIECBwcAEh6+AvANsnQIDAxAK2RmBXASFrV36LEyBAgAABArMKCFmzdta+CJQIGEuAAAECxQJCVjGhCQgQIECAAAECLwoIWS+alDxiLAECBAgQIEDgPQEh6z0GfxAgQIAAgVkF7GsvASFrL3nrEiBAgAABAlMLCFlTt9fmCBAoETCWAAECJQJCVomesQQIECBAgACBEwJC1gkYD5cIGEuAAAECBAgIWV4DBAgQIECAwPwCO+xQyNoB3ZIECBAgQIDA/AJC1vw9tkMCBAiUCBhLgMCNAkLWjXCGESBAgAAB/fli3gAAEABJREFUAgTOCQhZ53Q8R6BEwFgCBAgQOLSAkHXo9ts8AQIECBAgsJVAjyFrq72alwABAgQIECDQTEDIakZtIQIECBAYV0DlBK4XELKuNzOCAAECBAgQIHBRQMi6SOQAAgRKBIwlQIDAUQWErKN23r4JECBAgACBTQWErE15SyY3lgABAgQIEBhZQMgauXtqJ0CAAAECLQWsdZWAkHUVl4NHE/jMJ5fljS8tyzvfvu0jY1/5vWX5yK+OtvPb6o3Xq3+4LF/70+e93vqrZ4/F4qXfum3u0UZ99DeWJRZvfuV5i2teS3n9ZJ5ae89c6cHj/lxTU2/H1jaqZW0eAjUEhKwaiuboTiChKG8m/3gXrv7sD5bl05+87SNjv/PlZfnZW8/ecLvbaIWCXv70siRE/eJHyxKv119blq/+yfNen//Us8di8ePvLsvPv78sCR8zBq68dvLG/y93PY/FH3/ueYtrXkt5/WSeN760FHUq4Tev58yVHjzuzzU19XZsjN7922VJgCxCMphAhwJCVodNUVK5QAJA3kzKZ3o2w6/9yrLkDTfzPntk/D9zRuRnby/L3/3lsiREXbOjeCR8JHDlzT8h4JrxvR6bgJX95I2/Zo2ZL2fFrp0z9SQAJ/zWfD1fW8fWx+f1lLNzW69jfgKtBYSs1uLWu07ghqPzhn9taFi7TIJFznKsPb7H43L2KWcOckbkN3+9vMK8+ScEJAwkFJTPuN8MCVif+Pg26ydEXOOTPuUM6lav5W12efuszmTdbmdkvwJCVr+9UdmNAp/59zcOXDksZyUS5FYe3tVhOZuSs09bBImEgYSCUW0SgrZwuX8B5GzNSysDXAJWAl/G3I+f/fPP/232HdrfTAJr9yJkrZVy3DACLf5GnEttw4C8X2gudeaS5/vfbvIpoSBntUb0aVHzmjNZOSZnBWO5SZM6nfTN/9FpYcoiUCAgZBXgGdqnwM/+9/Z15bJhizBXaycJWKm51nyX5smlyBah5VIda59PrTUunV5a7+f/79IRz36Ks0UtlyvZ4oin5/xf/2dZ3vrB0895lMDIAkLWyN1T+5MC7/zPJx+u/uCr/6n6lJtMmMtgLQPW/SYStEa5dJjLqPd1b/X5/95dDnv3p+dnT3DP5ejzR8337Nf+63x7siMCERCyouBjKoF3/mlZ8jfjrTf1yufa/f6sW/eSkJMf9791fOm4XPbK5a/SebYcH6Mt78W6rz1nai6dyUogvj/+KJ8TPl0qPEq3j7dPIet4PT/Ejlv8zTj3zLQ4A3JrwxJu3vzqraPrjItRLlXWmW2bWVoFm0uvyfRrjzOO26iun/WN/77+WEcSGE1g8pA1WjvUW0sgfzPO35BrzXdqntzLc+q5vR9PAOzh3p781GHOFu3t8dT6uTyXX0Hx1HM1H3v7h8ty6V7B9KvmmqPMJWSN0il13iIgZN2iZswQAi3+n3dCTI9BK2dFenrTbnW26NoXZqu63vhvlyvrqV+Xq61zxN/8/bJcuoRaZ6XOZlHOYQSErMO0+ngbTchqcTarxzfH1JRLdb10PWeLejublSDa4vLcD/5pWXKf4LleJKj31K9ztdZ87tIl1JprmYvAHgJC1h7q1mwikL8h52bjrRfLTdO9BYiErK33fe38FX4a89olzx7fyujNu7M1Zwu5e7LVGbW7pbr5b80l1G6KVQiBGwWErBvhDBtDoNXflHt6k+z1rEjuzco9UD28cnIWq0XIyk+55v7Ac3t++dPLksvO546Z8blW/9uc0c6exhEQssbp1e2VHnhkbjbO35i3JsjlsF4CRE+B77F7L7Ul2LS4POderMevgGfff+t7y/LuPz/72p8EZhYQsmburr29J7Dmje69Awv/6CFA5LJlz2dFEm5yFqmQunh4i17lfsBLlwrzbxQmoBdvaKAJfvLTZXn1mwMVrNTNBI4wsZB1hC4ffI+56Tg3H2/NkJuo9w4QLcJDiWPOHrW4THeuxgS9FkE0P3iR+wLP1fKRXzn37HzPJWB95ovz7cuOCJwSELJOyXh8KoFLZxRqbXbPADHKWZE9jdLnVutfuhcrtdz2MeaoXCJ86Qt+ZcOY3VP1rQJC1q1yxg0lkDe83IS8ddF5A9/rbFbW3np/NebP2azcnF9jrmvnyOXUFpfn8vufcj/gpfpyljVndy4dN/LzOYv82buzVy4RjtxFtd8qIGTdKmfccAIt7s1KgMjlqNY4uek+lytbr3vrentd1mwV7nKpcK1NLp8llOUerrVjej4uf5lJsHrt9WX52MvLkv0lTPZcs9oIbCUgZG0la97uBHLJsMUb2R4BolV4qNXU3BOVs0q15lszT6sgmoBxzU/O5b6tV76xLB/53WX5pd8Z/+Ojn38WrBI015zNW/wfgYkFVoSsiXdva4cSyJtZ/h//1ptOgGh5NiuXJ0e5VPjQvnUYbfXLUP3+p4dd9jWBYwsIWcfu/+F2n3uzWmy6Zeh55XPLksuULfZVc43cG5Wb9WvOeWquBNE4nXq+1uO5VObSWC3NC/N4msAAAkLWAE1SYj2BXL7I/S/1Znx6pgSIVpfDWp2heXqnZY+2CqNZp0UQdRar7PVgNIHZBISs2TpqPxcFWlwyTBEt7pPKGrk8mfVWfnR1WG7Wz71SWxcVp63XyP1+rc6Ubr0X8xMgUEdAyKrjaJaBBHJTcm5O3rrkFgGixSWwrZ22DkCZv0UQbRXet+6H+QkQqCcgZK21dNxUAq0u62x5KS+XI3NZcvTG5FJe7pnaah+Zf6u57+fNWSwh617DZwIE7gWErHsJnw8lkJuTc5Py1pvOmaatAsSWAW5rl4fz516pOD18rNbXCaKf+Hit2U7P89YP/Cbz0zqe2VLA3H0LCFl990d1Gwq0OJuVALHFmZTcx/T5T22I03jqrQJjq18T0eK11LglliNAoIKAkFUB0RRjCuQm5Vzm2br63BNUe41W4aF23afmyz1TtZ0SRE9fTj1VyfWPv/3DZclPrV4/0ggCBGYXELJm77D9nRVocR9N7QCRy48tf9npWcCKT9a+ZNgqiF77zzWlfzm7+c637y4xfn9ZfvGjeT7e+FLFF4SpCEwgIGRN0MSWW5htrYSsFmez8qZayy5z5TJkrfl6mSdnnXIPVY16EmTy05015jo3R35KNff3nTvm/rnUlBDyr/+wLK+/tizZ72x9/LM/WJbs8X7PPhM4uoCQdfRXwMH3n39qJzctb82Qm69rBYiErK3r3Wv+WvdmtTLKv4e5xiq/2f5nby1LQsia40c+pvYZyZEt1N5MoNuFhKxuW6OwVgKtblqucfkq9y3NdvbjYZ9zM3/upXr42LVf54xRi5CVn07NfX2X6kvPfvzdMf/po0t7e+r5mV+fT+3XYwTOCQhZ53Q8dwiB3LScm5e33mwuD5UGiBpBbc0+cwn1tdeX5bNffPbxre+tGVXnmNI95n61Fm/0a+7FytnL73y5jssms2ww6U9+usGkpiQwqICQNWjjlF1XYM0bZo0VSwJE3rBzE32NOs7NkTfJj768LLlfLfcb5ePVby7Lb//RsiR8nRtb47mEpJyNunWuEuO1a8bh0qXC7OGtv1o74zzH5XUzz27shECZgJBV5mf0JAIJErmJeeV2bj4sN2PnzfeWCVqEh9T18p8vS+5Vy9cPP/LPEb16d3br4WNbfJ2zULde7ktAaxFEEySeMnro8cZrx7lEeL/vtZdQ74/3mcDsAkLW7B22v9UCl85MrJ7owoG3BIjcOJ3LjRemLn76b/7+/O98yj1IeSMtXujCBLcYZcpbx2XsNR9xOHd8LgsnUJ87ZsbnWp0RntHOnuYUaBuy5jS0q0kE8sbZKkBcezarl/CQVscpn7f8yNms3DB+zRq5nNpDEE3NtX5KMnON8rHmEuooe1EngVoCQlYtSfNMIdDib+IJELmstRas1VmRXC7NZdNLdeVSWd5QLx1X+vy1l0evDWW31pf9nxubAH3EX2OQM8GXLqGec9vzOWsT2EpAyNpK1rxDCuSNorcA0So8ZO9rmpY30rXHrpnv1DG5typnp049//DxlkE096Y9XPvx1wlYCdKPH5/9+xZ/QZnd0P7mExCy5uupHRUIJEBcOlNRMP0HQxMg1pzNylmRFpcKc5n0msuAz95QP9jOZl+sPZvV6vLcmt+p1qqWzdBvmPjSvXw3TGkIgSkEhKwp2mgTNQWuCRsl664JT63OiqwJDw/3mt8tljfWh49t8XXuscpN/+fmThCN07ljajyXIHrpcmrOOiZA11hvpDla/MVkJA+1ErgXELLuJRp+tlTfAi0DxKXLYS3OiuTy6C3/tFAvYTRhtcXluTVBNLX0/equX13u5bt0CbX+qmYkMIaAkDVGn1TZWKDV38xz5uPU1vJci7Mi2Wsuk56q49TjOauTN9hTz9d6PL8KIfdcnZovTqeeq/V4guilUJnAnH+jstaao8zT4nenjWIxeJ3K30BAyNoA1ZTjC+Rv5nsHiBaXwNKpS+Ehx5z6SEA79VzNx08FqTzeKohe2k+Ls46Xamj9/Nf/elnyv5XW61qPwCgCQtYonVJnc4E1l4dqFPXGl16cJWdFcj/Si8/UfST3VeXy6K2z5jJj7lW6dfzacbkMl3uvHh6f79feGP9w3LVf5yzW2TD5/oSf/9T7XxzkU147rf43chBS25xQQMiasKm2VEcgl8NaBIi8Ob/5lWXJJbEEh5ydafVv3tV4k6wxx6WO5Z6rd769LPc/kZmb4fN9i7NYCZK3XE69tKeRn//W95bllW+MvAO1E2gjIGS1cbbKiwJDPNIiQAQi9x39y1vL8q//sCzf+XKbf/Mul0NLzmKl7nwkhORsT77e8iP3O/3dXy7LL360LD/+7rLk+y3Xu5977WugRSC/r2mvz9nj7//Fsrz6zb0qsC6BsQSErLH6pdrGArlfqUWAaLyt95ZbGx7eO/jMHznLs+Zy2pkpun3q7R+e/7ccHxb+yteXZdbXyk9+uiyvvb4sL31hWRKqH+7b1wTmEqi7GyGrrqfZJhSYMUDkjEQuh9Zq14xGsbnml67GMyEkN4PP8pGzVh97+Vm4So8TqOPigwCBdQJC1jonRx1YIG8us52hqHUW6/5lkTff3Ah9//0Mn3M5NcHpmr3k8mtsZ/nIWavsaY2BYwgQeFFAyHrRxCMEnhNIgMibzXMPDvxNzmLlMmjtLSRY1J5zz/la/PuMe+7P2gQIbC8gZG1vbIUJBLYLEO1xtghY2UXOeOTsT74e/WOrIDq6i/oJELhOQMi6zsvRBxVIgMhN0KNvP5c9c/lzq33MEkavuRdrK0vzEiAwvsCwIWt8ejsYTWCGN95c9szlz63scw9TfhJtq/lbzJsg6lJhC2lrEJhfQMiav8d2WEkgAWL0y2EtzjRteaasUivPTpP6twyiZxf35OgC6ifwnICQ9RyHbwicFxj5DEd++i+XPc/vsPzZ3POVe5rKZ9pnhtS/z8pWJVIDbMQAABAASURBVEBgNgEha7aO2s+mAnkDHjVApPZNcR5MfvVaD8bu+WWrILrnHq1NgEA7ASGrnbWVJhEY8d6sXObM5c5WLcglt9zb1Gq9Wuuk7lpzmYcAAQJC1tivAdXvIJBLhqMFiNR8DdVnPrksX/vTDz9e/cNleem31s+Qe5quXXP97NscmSD67j9fP/dHfnVZHns9tBvx64/+xvUORhAg8KKAkPWiiUcInBVIgBjpjEcub665fJc31je/siw///6y/OO3l+Wrf/Lhx+uvPftHmX/29rPglWBxFunuydHO+F37QwGv/N6yvHPnlH/U+7HXQ7sRv84/Vp793bXRfwRuEDDkXkDIupfwmcAVAmtCyxXTbXromvCQN9R3/3ZZ/vhzy/Jrv3K6nN/89WfBK8deOrOVm+xzj9Pp2fp5JkF07eXU7Dv7/86Xl+XTn+xnD7UreeMuWK8J07XXNR+BmQSErJm6aS/NBEYJELmsmd+NdQ4mASuB4Vy4ejw+YStncRI4Hj/38PtRwuiaIJp9xerH312WT3w839X/6GnGvB5eOsA+ezJXy3wCQtZ8PbWjRgIjXDJMjbm8eYokoSEB69Tz5x7Pm/CloJWzQ7nX6dw8ez+XILomDJZY7b3HW9f/+b/dOtI4AgQiIGRFwcfgAvuUn5ukew8Q58JDLgXlklCJXoLWpTkS9ErW2Hrsmvpe/vSy3BpGt65/q/lzCTWv8a3mNy+BIwgIWUfosj1uJrD2MtNmBZyZOPdD5bLmqUPyE4MJSaeeX/t47ktKCDl1fC5X5g371PN7Pp6zWJdCVsJofiBgzzr3WLvn1/YeHtYkcLXA3QAh6w7BfwRuFcjlsF4DxKU3yYSsW/f9eFwupT1+7OH3l2p5eGzLrxMAz11OTS05U1cjjGauUT4SPs+dBR1lH+oksLeAkLV3B6w/vECPASKXMc+dxcoN6zWDQ35P1LlGJszkjfvcMXs8d6l3OYuVn7jco7Y917x0dm/j2kxPYBoBIWuaVtrIXgL5G39vAeJSeEjIqumVwJbfs3Vqzpwt6u2N++0fLsu5IJq91Dzbl/lG+eitV6O4qZPAYwEh67GI7wncINDFm9L7decsVi5jvv/tk5/OBaInB6x48NKcMeopjK75ZalHDFm5ly+heEXLHUKAwAUBIesCkKcJrBHImaNe7s1KLWtqbn1M3rgTtFqv+9R6CRKXgmjuM8sZuqfGz/xYr6+fmc3tbV4BIWtZ5u2unTUVeOXrTZd7crFvfW9ZLoWHDNziR/Pf/WlmPv+RN/CfrDju/Cxlz+Zs2quvX54j/+bg5aPmOmLNJdS5dmw3BLYVELK29TX7gQQSbhJy9tpywktCzJr1a4esnMXLmao1a7/yjWVJ0Flz7BbHZP1LteZXUuS32m+xfs9zrrmE2nP9c9VmNzMICFkzdNEeuhF49ZvLkktRrQtKaHn5z5flUni4rys3fCeU3X9f+jk/Pbh2jgS8BJ21x9c87j//l2VZU+sR78Vacy9fzV6Yi8ARBISsI3TZHpsKJEDkskurRROwPvPFyz8p97iemvdHXXsGJEEngedxTTW+PzVHzjLmJ0FPPX//eH7yMr9g9f77o3xecwn1KBb2SaCWgJBVS9I8BB4I5KxSizNaORuVgJWzQw+WX/VlAkfOXqw6+MxBX//r6wNepsv6v/8XS5NLhwl0OcuYdS99HPEsVnxueQ1dsvQ8gaMLCFlHfwV8sH9f1BbIGa28eeVMU+25M19C3K0BK+PzkRpL6kvIW3sfWNZ7/JEzWi99YVkyz+Pnanyfe8V++4+WJYFu7XyXfhXF2nlGOS6v0Wt8RtmXOgn0ICBk9dAFNUwrkDevhIgEolqbTHD47N3lwQSktfdgnVo792YlqN0StBKMMvbU3GsfTw0xeu31eme1sp+cYcu8ztA83YkYCVhP23i0I4HBSxGyBm+g8vsXSIhIIPrYy0vRTfG5tJc3xY9+fln1axrWyiSEfPTlZbnmPrL7AFMa8h7WmHvEUkfCVoLkw+fWfp3gkNoyT86w3VJffkp07XqjHpfQnwCavwSMugd1ExhBQMgaoUtqnELgPmz9u/+4LLkXKW90CU6nNpegkeCT0JGAlrNGW70pJozkPrJcWktdWftxXTlzlQCTWhJgHj9f4/vU8V7YuguSqSXrxSjh6an583iez03tObv3kd9dltSWeZ46fs1jGZ/51hzb8TEvlBan+9dSQn9ejy8c5AECBKoKCFlVOU1G4LJAAkDuRcobXYLTL/3OsuQj4SXBIl/nI2esEnwSOlq9IeasVurK2qkhNSUU5uuc+UgAaVlL1otRwlNqyEfCVD7nI4/n+dzUXvMMVObL/OlH1hv1I/VnH/mIU8vX0uL/CBBYhCwvAgIPBXb8OuElIWfHEl5YOjUlFL7wxI4P1AxTl7aRfmS9UT9S/6U9ep4Age0EhKztbM1MgAABAgQIHFigVsg6MKGtEyBAgAABAgReFBCyXjTxCAECBAhMIWATBPYVELL29bc6AQIECBAgMKmAkDVpY22LQImAsQQIECBQLiBklRuagQABAgQIECDwgoCQ9QJJyQPGEiBAgAABAgSeCQhZzxz8SYAAAQIE5hSwq90EhKzd6C1MgAABAgQIzCwgZM3cXXsjQKBEwFgCBAgUCQhZRXwGEyBAgAABAgSeFhCynnbxaImAsQQIECBAgMAiZHkRECBAgAABAtML7LFBIWsPdWsSIECAAAEC0wsIWdO32AYJECBQImAsAQK3CghZt8oZR4AAAQIECBA4IyBkncHxFIESAWMJECBA4NgCQtax+2/3BAgQIECAwEYCHYasjXZqWgIECBAgQIBAQwEhqyG2pQgQIEBgUAFlE7hBQMi6Ac0QAgQIECBAgMAlASHrkpDnCRAoETCWAAEChxUQsg7behsnQIAAAQIEthQQsrbULZnbWAIECBAgQGBoASFr6PYpngABAgQItBOw0nUCQtZ1Xo4mQIAAAQIECKwSELJWMTmIAAECJQLGEiBwRAEh64hdt2cCBAgQIEBgcwEha3NiC5QIGEuAAAECBEYVELJG7Zy6CRAgQIAAgT0EVq8pZK2mciABAgQIECBAYL2AkLXeypEECBAgUCJgLIGDCQhZB2u47RIgQIAAAQJtBISsNs5WIVAiYCwBAgQIDCggZA3YNCUTIECAAAEC/QvMHbL691chAQIECBAgMKmAkDVpY22LAAECBPoUUNVxBISs4/TaTgkQIECAAIGGAkJWQ2xLESBQImAsAQIExhIQssbql2oJECBAgACBQQSErEEaVVKmsQQIECBAgEB7ASGrvbkVCRAgQIDA0QUOsX8h6xBttkkCBAgQIECgtYCQ1VrcegQIECgRMJYAgWEEhKxhWqVQAgQIECBAYCQBIWukbqm1RMBYAgQIECDQVEDIasptMQIECBAgQOAoApdD1lEk7JMAAQIECBAgUFFAyKqIaSoCBAgQaCNgFQIjCAhZI3RJjQQIECBAgMBwAkLWcC1TMIESAWMJECBAoJWAkNVK2joECBAgQIDAoQSErJXtdhgBAgQIECBA4BoBIesaLccSIECAAIF+BFTSuYCQ1XmDlEeAAAECBAiMKSBkjdk3VRMgUCJgLAECBBoICFkNkC1BgAABAgQIHE9AyDpez0t2bCwBAgQIECCwUkDIWgnlMAIECBAgQKBHgX5rErL67Y3KCBAgQIAAgYEFhKyBm6d0AgQIlAgYS4DAtgJC1ra+ZidAgAABAgQOKiBkHbTxtl0iYCwBAgQIELgsIGRdNnIEAQIECBAgQOBqgaYh6+rqDCBAgAABAgQIDCogZA3aOGUTIECAQBUBkxDYTEDI2ozWxAQIECBAgMCRBYSsI3ff3gmUCBhLgAABAmcFhKyzPJ4kQIAAAQIECNwmIGTd5lYyylgCBAgQIEDgAAJC1gGabIsECBAgQOC8gGe3EBCytlA1JwECBAgQIHB4ASHr8C8BAAQIlAgYS4AAgVMCQtYpGY8TIECAAAECBAoEhKwCPENLBIwlQIAAAQJzCwhZc/fX7ggQIECAAIG1ApWPE7Iqg5qOAAECBAgQIBABISsKPggQIECgRMBYAgSeEBCynkDxEAECBAgQIECgVEDIKhU0nkCJgLEECBAgMK2AkDVta22MAAECBAgQ2FNg1JC1p5m1CRAgQIAAAQIXBYSsi0QOIECAAAECawQcQ+B5ASHreQ/fESBAgAABAgSqCAhZVRhNQoBAiYCxBAgQmFFAyJqxq/ZEgAABAgQI7C4gZO3egpICjCVAgAABAgR6FRCyeu2MuggQIECAwIgCav5AQMj6gMIXBAgQIECAAIF6AkJWPUszESBAoETAWAIEJhMQsiZrqO0QIECAAAECfQgIWX30QRUlAsYSIECAAIEOBYSsDpuiJAIECBAgQGBsgVQvZEXBBwECBAgQIECgsoCQVRnUdAQIECBQImAsgXkEhKx5emknBAgQIECAQEcCQlZHzVAKgRIBYwkQIECgLwEhq69+qIYAAQIECBCYREDIWibppG0QIECAAAECXQkIWV21QzEECBAgQGBZFghTCAhZU7TRJggQIECAAIHeBISs3jqiHgIESgSMJUCAQDcCQlY3rVAIAQIECBAgMJOAkDVTN0v2YiwBAgQIECBQVUDIqsppMgIECBAgQKCWwOjzCFmjd1D9BAgQIECAQJcCQlaXbVEUAQIESgSMJUCgBwEhq4cuqIEAAQIECBCYTkDImq6lNlQiYCwBAgQIEKglIGTVkjQPAQIECBAgQOCBQKWQ9WBGXxIgQIAAAQIECCxClhcBAQIECMwpYFcEdhYQsnZugOUJECBAgACBOQWErDn7alcESgSMJUCAAIEKAkJWBURTECBAgAABAgQeCwhZj0VKvjeWAAECBAgQIPC+gJD1PoRPBAgQIEBgRgF72k9AyNrP3soECBAgQIDAxAJC1sTNtTUCBEoEjCVAgECZgJBV5mc0AQIECBAgQOBJASHrSRYPlggYS4AAAQIECCx+47sXAQECBAgQIDC9wC4bdCZrF3aLEiBAgAABArMLCFmzd9j+CBAgUCJgLAECNwsIWTfTGUiAAAECBAgQOC0gZJ228QyBEgFjCRAgQODgAkLWwV8Atk+AAAECBAhsI9BfyNpmn2YlQIAAAQIECDQVELKacluMAAECBEYUUDOBWwSErFvUjCFAgAABAgQIXBAQsi4AeZoAgRIBYwkQIHBcASHruL23cwIECBAgQGBDASFrQ9ySqY0lQIAAAQIExhYQssbun+oJECBAgEArAetcKSBkXQnmcAIECBAgQIDAGgEha42SYwgQIFAiYCwBAocUELIO2XabJkCAAAECBLYWELK2FjZ/iYCxBAgQIEBgWAEha9jWKZwAAQIECBBoL7B+RSFrvZUjCRAgQIAAAQKrBYSs1VQOJECAAIESAWMJHE1AyDpax+2XAAECBAgQaCIgZDVhtgiBEgFjCRBjuAbtAAAHNUlEQVQgQGBEASFrxK6pmQABAgQIEOheYOqQ1b2+AgkQIECAAIFpBYSsaVtrYwQIECDQoYCSDiQgZB2o2bZKgAABAgQItBMQstpZW4kAgRIBYwkQIDCYgJA1WMOUS4AAAQIECIwhIGSN0aeSKo0lQIAAAQIEdhAQsnZAtyQBAgQIEDi2wDF2L2Qdo892SYAAAQIECDQWELIag1uOAAECJQLGEiAwjoCQNU6vVEqAAAECBAgMJCBkDdQspZYIGEuAAAECBNoKCFltva1GgAABAgQIHETgYsg6iINtEiBAgAABAgSqCghZVTlNRoAAAQINBCxBYAgBIWuINimSAAECBAgQGE1AyBqtY+olUCJgLAECBAg0ExCymlFbiAABAgQIEDiSgJC1rtuOIkCAAAECBAhcJSBkXcXlYAIECBAg0IuAOnoXELJ675D6CBAgQIAAgSEFhKwh26ZoAgRKBIwlQIBACwEhq4WyNQgQIECAAIHDCQhZh2t5yYaNJUCAAAECBNYKCFlrpRxHgAABAgQI9CfQcUVCVsfNURoBAgQIECAwroCQNW7vVE6AAIESAWMJENhYQMjaGNj0BAgQIECAwDEFhKxj9t2uSwSMJUCAAAECKwSErBVIDiFAgAABAgQIXCvQMmRdW5vjCRAgQIAAAQLDCghZw7ZO4QQIECBQLmAGAtsJCFnb2ZqZAAECBAgQOLCAkHXg5ts6gRIBYwkQIEDgvICQdd7HswQIECBAgACBmwSErJvYSgYZS4AAAQIECBxBQMg6QpftkQABAgQInBPw3CYCQtYmrCYlQIAAAQIEji4gZB39FWD/BAiUCBhLgACBkwJC1kkaTxAgQIAAAQIEbhcQsm63M7JEwFgCBAgQIDC5gJA1eYNtjwABAgQIEFgnUPsoIau2qPkIECBAgAABAncCQtYdgv8IECBAoETAWAIEnhIQsp5S8RgBAgQIECBAoFBAyCoENJxAiYCxBAgQIDCvgJA1b2/tjAABAgQIENhRYNCQtaOYpQkQIECAAAECKwSErBVIDiFAgAABAhcFHEDgkYCQ9QjEtwQIECBAgACBGgJCVg1FcxAgUCJgLAECBKYUELKmbKtNESBAgAABAnsLCFl7d6BkfWMJECBAgACBbgWErG5bozACBAgQIDCegIo/FBCyPrTwFQECBAgQIECgmoCQVY3SRAQIECgRMJYAgdkEhKzZOmo/BAgQIECAQBcCQlYXbVBEiYCxBAgQIECgRwEhq8euqIkAAQIECBAYWeC92oWs9xj8QYAAAQIECBCoKyBk1fU0GwECBAiUCBhLYCIBIWuiZtoKAQIECBAg0I+AkNVPL1RCoETAWAIECBDoTEDI6qwhyiFAgAABAgTmEBCy5uijXRAgQIAAAQKdCQhZnTVEOQQIECBAgMAcAkLWHH20CwIECBAgQKAzASGrs4YohwCBEgFjCRAg0I+AkNVPL1RCgAABAgQITCQgZE3UzJKtGEuAAAECBAjUFRCy6nqajQABAgQIEKgjMPwsQtbwLbQBAgQIECBAoEcBIavHrqiJAAECJQLGEiDQhYCQ1UUbFEGAAAECBAjMJiBkzdZR+ykRMJYAAQIECFQTELKqUZqIAAECBAgQIPChQJ2Q9eF8viJAgAABAgQIELgTELLuEPxHgAABAvMJ2BGBvQWErL07YH0CBAgQIEBgSgEha8q22hSBEgFjCRAgQKCGgJBVQ9EcBAgQIECAAIFHAkLWI5CSb40lQIAAAQIECNwLCFn3Ej4TIECAAIH5BOxoRwEha0d8SxMgQIAAAQLzCghZ8/bWzggQKBEwlgABAoUCQlYhoOEECBAgQIAAgacEhKynVDxWImAsAQIECBAgcCcgZN0h+I8AAQIECBCYWWCfvQlZ+7hblQABAgQIEJhcQMiavMG2R4AAgRIBYwkQuF1AyLrdzkgCBAgQIECAwEkBIeskjScIlAgYS4AAAQJHFxCyjv4KsH8CBAgQIEBgE4HuQtYmuzQpAQIECBAgQKCxgJDVGNxyBAgQIDCcgIIJ3CQgZN3EZhABAgQIECBA4LyAkHXex7MECJQIGEuAAIEDCwhZB26+rRMgQIAAAQLbCQhZ29mWzGwsAQIECBAgMLiAkDV4A5VPgAABAgTaCFjlWgEh61oxxxMgQIAAAQIEVggIWSuQHEKAAIESAWMJEDimgJB1zL7bNQECBAgQILCxgJC1MbDpSwSMJUCAAAEC4woIWeP2TuUECBAgQIBAa4Er1hOyrsByKAECBAgQIEBgrYCQtVbKcQQIECBQImAsgcMJCFmHa7kNEyBAgAABAi0EhKwWytYgUCJgLAECBAgMKSBkDdk2RRMgQIAAAQK9C8wcsnq3Vx8BAgQIECAwsYCQNXFzbY0AAQIEehNQz5EEhKwjddteCRAgQIAAgWYCQlYzagsRIFAiYCwBAgRGExCyRuuYegkQIECAAIEhBP4/AAAA//+b6cUlAAAABklEQVQDAMJEQ3sBNtyNAAAAAElFTkSuQmCC";
+
+      const TREE_HOLD_SEC = 5.0;       // spin 5s after the tree finishes building
+      const MORPH_TO_IMG_SEC = 2.8;    // 2.1s 3D vortex + 0.7s diagonal light-sweep reveal
+      const IMG_HOLD_SEC = 5.0;        // showcase target image 5s
+      const MORPH_TO_TREE_SEC = 2.6;   // 0.6s ASCII dissolve + 2.0s vortex back to snow
+
+      const VORTEX_IN_SEC = MORPH_TO_IMG_SEC * 0.75;
+      const SWEEP_IN_SEC = MORPH_TO_IMG_SEC - VORTEX_IN_SEC;
+      const SWEEP_OUT_SEC = 0.6;
+      const VORTEX_OUT_SEC = MORPH_TO_TREE_SEC - SWEEP_OUT_SEC;
+
+      const TREE_H = 2.5;
+      const TREE_R = 1.15;
+      const BASE_Y = -1.2;
+      const TIERS = 5;
+      const CAM_DIST = 9.0;
+      const FOCAL = (2250.0 * 805) / 900;
+      const TILT = 0.22;
+      const COS_TILT = Math.cos(TILT);
+      const SIN_TILT = Math.sin(TILT);
+      const HALF_W = W * 0.5;
+      const HALF_H = H * 0.5;
+      const INV_CW = 1.0 / CW;
+      const INV_CH = 1.0 / CH;
+
+      const GOLD = [255, 205, 70];
+      const RED = [230, 45, 50];
+      const BAUBLES = [
+        RED,
+        GOLD,
+        [70, 130, 255],
+        [255, 125, 190],
+        [255, 150, 40],
+        [170, 90, 230],
+      ];
+
+      // [angleDeg, dist, [sx, sy, sz], yawDeg, boxColor, ribbonColor, delay]
+      const GIFTS = [
+        [200, 1.20, [0.55, 0.42, 0.50],  25, [150, 100, 210], GOLD, 0.00],
+        [250, 1.05, [0.42, 0.55, 0.42], -15, [ 60, 170,  90], RED,  0.25],
+        [320, 1.30, [0.60, 0.40, 0.50],  40, RED,             GOLD, 0.50],
+        [ 10, 1.20, [0.45, 0.35, 0.45],  10, [ 60, 100, 230], RED,  0.75],
+        [ 80, 1.25, [0.50, 0.45, 0.50], -30, [235, 120,  40], GOLD, 1.00],
+        [140, 1.10, [0.38, 0.30, 0.38],  20, RED,             GOLD, 1.25],
+      ];
+
+      // ------------------------------------------------------------- seeded RNG
+      function createRng(seed) {
+        let s = seed >>> 0;
+        const rand = () => {
+          s = (s + 0x6d2b79f5) >>> 0;
+          let t = Math.imul(s ^ (s >>> 15), 1 | s);
+          t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+          return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+        };
+        let spare = null;
+        const randn = () => {
+          if (spare !== null) {
+            const v = spare;
+            spare = null;
+            return v;
+          }
+          let u = 0;
+          let v = 0;
+          while (u === 0) u = rand();
+          while (v === 0) v = rand();
+          const mag = Math.sqrt(-2.0 * Math.log(u));
+          const ang = 2.0 * Math.PI * v;
+          spare = mag * Math.sin(ang);
+          return mag * Math.cos(ang);
+        };
+        const uniform = (a, b) => a + (b - a) * rand();
+        return { rand, randn, uniform };
+      }
+
+      const rng = createRng(7);
+
+      // ------------------------------------------------------------- glyphs 5x7
+      const GLYPH_STRS = {
+        "0": [".###.", "#...#", "#..##", "#.#.#", "##..#", "#...#", ".###."],
+        "1": ["..#..", ".##..", "..#..", "..#..", "..#..", "..#..", ".###."],
+        "#": [".#.#.", ".#.#.", "#####", ".#.#.", "#####", ".#.#.", ".#.#."],
+        "$": ["..#..", ".####", "#.#..", ".###.", "..#.#", "####.", "..#.."],
+        "%": ["##..#", "##..#", "...#.", "..#..", ".#...", "#..##", "#..##"],
+        "&": [".##..", "#..#.", "#.#..", ".#...", "#.#.#", "#..#.", ".##.#"],
+        "*": [".....", "#.#.#", ".###.", "#####", ".###.", "#.#.#", "....."],
+        "+": [".....", "..#..", "..#..", "#####", "..#..", "..#..", "....."],
+        "=": [".....", ".....", "#####", ".....", "#####", ".....", "....."],
+        "@": [".###.", "#...#", "#.###", "#.#.#", "#.###", "#....", ".###."],
+      };
+      const GLYPH_ORDER = "01#$%&*+=@";
+      // 10 glyphs x 35 pixels (row-major 7x5): 1 = stroke, 0 = background
+      const GL_FLAT = new Uint8Array(10 * CH * CW);
+      for (let g = 0; g < 10; g++) {
+        const rows = GLYPH_STRS[GLYPH_ORDER[g]];
+        const base = g * 35;
+        for (let r = 0; r < CH; r++) {
+          const line = rows[r];
+          for (let c = 0; c < CW; c++) {
+            GL_FLAT[base + r * CW + c] = line.charCodeAt(c) === 35 ? 1 : 0;
+          }
+        }
+      }
+
+      // Endian-safe RGBA Uint32 packing
+      const _endBuf = new ArrayBuffer(4);
+      new Uint32Array(_endBuf)[0] = 0x0a0b0c0d;
+      const IS_LE = new Uint8Array(_endBuf)[0] === 0x0d;
+      const packRGBA = IS_LE
+        ? (r, g, b) => (255 << 24) | (b << 16) | (g << 8) | r
+        : (r, g, b) => (r << 24) | (g << 16) | (b << 8) | 255;
+      const BLACK_32 = packRGBA(0, 0, 0);
+
+      // Precomputed normalized diagonal map [0..1] for light sweeps
+      const DIAG_MAP = new Float32Array(W * H);
+      for (let y = 0; y < H; y++) {
+        const ny = y / H;
+        const rowOff = y * W;
+        for (let x = 0; x < W; x++) {
+          DIAG_MAP[rowOff + x] = (x / W + ny) * 0.5;
+        }
+      }
+
+      function smoothstep(x) {
+        if (x <= 0) return 0;
+        if (x >= 1) return 1;
+        return x * x * (3 - 2 * x);
+      }
+
+      function treeRadius(h) {
+        const frac = (h * TIERS) % 1.0;
+        return TREE_R * (1 - h) * (0.62 + 0.38 * (1 - frac));
+      }
+
+      // ------------------------------------------------------------- scene cloud
+      function buildScene() {
+        const N_GROUND = 34000;
+        const N_TRUNK = 120;
+        const N_BODY = 22000;
+        const N_GARLAND = 3500;
+        const N_BAUBLES = 20 * 260;
+        const N_STAR = 800;
+        const N_GIFTS = GIFTS.length * (3200 + 80);
+        const N = N_GROUND + N_TRUNK + N_BODY + N_GARLAND + N_BAUBLES + N_STAR + N_GIFTS;
+
+        const px = new Float32Array(N);
+        const py = new Float32Array(N);
+        const pz = new Float32Array(N);
+        const cr = new Float32Array(N);
+        const cg = new Float32Array(N);
+        const cb = new Float32Array(N);
+        const t0 = new Float32Array(N);
+        const gid = new Uint8Array(N);
+
+        let idx = 0;
+        let buildDone = 0;
+        const push = (x, y, z, r, g, b, timeAppear) => {
+          px[idx] = x;
+          py[idx] = y;
+          pz[idx] = z;
+          cr[idx] = r < 0 ? 0 : r > 255 ? 255 : r;
+          cg[idx] = g < 0 ? 0 : g > 255 ? 255 : g;
+          cb[idx] = b < 0 ? 0 : b > 255 ? 255 : b;
+          t0[idx] = timeAppear;
+          gid[idx] = idx % 10;
+          if (timeAppear > buildDone) buildDone = timeAppear;
+          idx++;
+        };
+
+        // 1. Ground disc (snowy white)
+        for (let i = 0; i < N_GROUND; i++) {
+          const r = 1.8 * Math.sqrt(rng.rand());
+          const a = rng.rand() * Math.PI * 2;
+          const sh = 190 + rng.rand() * 60;
+          push(r * Math.cos(a), BASE_Y - 0.02, r * Math.sin(a), sh * 0.85, sh * 0.93, sh, r * 0.35);
+        }
+
+        // 2. Trunk
+        for (let i = 0; i < N_TRUNK; i++) {
+          const a = rng.rand() * Math.PI * 2;
+          push(0.13 * Math.cos(a), BASE_Y + rng.rand() * 0.3, 0.13 * Math.sin(a), 110, 70, 40, 0.2);
+        }
+
+        // 3. Tree body
+        for (let i = 0; i < N_BODY; i++) {
+          const h = Math.pow(rng.rand(), 0.85);
+          const a = rng.rand() * Math.PI * 2;
+          const u = rng.rand();
+          const r = treeRadius(h) * (1 - u * u * u * 0.85);
+          const k = rng.rand();
+          push(
+            r * Math.cos(a),
+            BASE_Y + h * TREE_H,
+            r * Math.sin(a),
+            15 + 35 * k,
+            105 + 125 * k,
+            25 + 40 * k,
+            0.4 + h * 2.8 + rng.rand() * 0.25
+          );
+        }
+
+        // 4. Garland spiral
+        const garlandH = new Float32Array(N_GARLAND);
+        for (let i = 0; i < N_GARLAND; i++) garlandH[i] = rng.uniform(0.07, 0.90);
+        garlandH.sort();
+        for (let i = 0; i < N_GARLAND; i++) {
+          const h = garlandH[i];
+          const ang = h * 5.5 * Math.PI * 2;
+          const r = treeRadius(h) * 1.04;
+          const mult = rng.uniform(0.8, 1.1);
+          push(
+            r * Math.cos(ang),
+            BASE_Y + h * TREE_H + rng.uniform(-0.02, 0.02),
+            r * Math.sin(ang),
+            RED[0] * mult,
+            RED[1] * mult,
+            RED[2] * mult,
+            3.4 + (h - 0.07) * 2.2
+          );
+        }
+
+        // 5. Baubles
+        for (let i = 0; i < 20; i++) {
+          const h = rng.uniform(0.08, 0.85);
+          const a = rng.rand() * Math.PI * 2;
+          const r = treeRadius(h) * 0.97;
+          const cx = r * Math.cos(a);
+          const cy = BASE_Y + h * TREE_H - 0.03;
+          const cz = r * Math.sin(a);
+          const col = BAUBLES[i % BAUBLES.length];
+          const ta = 4.6 + i * 0.12;
+          for (let j = 0; j < 260; j++) {
+            const vx = rng.randn();
+            const vy = rng.randn();
+            const vz = rng.randn();
+            const inv = 0.1 / (Math.hypot(vx, vy, vz) || 1e-6);
+            push(cx + vx * inv, cy + vy * inv, cz + vz * inv, col[0], col[1], col[2], ta);
+          }
+        }
+
+        // 6. Star on top
+        const starCy = BASE_Y + TREE_H + 0.13;
+        let starCount = 0;
+        const step = (2 * Math.PI) / 5;
+        const halfStep = Math.PI / 5;
+        while (starCount < N_STAR) {
+          const x = rng.uniform(-1, 1);
+          const y = rng.uniform(-1, 1);
+          const ang = Math.atan2(y, x);
+          const rad = Math.hypot(x, y);
+          const mod = (((ang - Math.PI / 2 + halfStep) % step) + step) % step;
+          const d = Math.abs(mod - halfStep);
+          if (rad <= 1.0 + (0.42 - 1.0) * (d / halfStep)) {
+            push(x * 0.19, starCy + y * 0.19, rng.uniform(-0.04, 0.04), 255, 215, 80, 4.2);
+            starCount++;
+          }
+        }
+
+        // 7. Gifts: boxes, crossed ribbons and bows
+        for (let g = 0; g < GIFTS.length; g++) {
+          const [deg, dist, [sx, sy, sz], yawDeg, boxCol, ribCol, delay] = GIFTS[g];
+          const a = (deg * Math.PI) / 180;
+          const yaw = (yawDeg * Math.PI) / 180;
+          const cyaw = Math.cos(yaw);
+          const syaw = Math.sin(yaw);
+          const bx = dist * Math.cos(a);
+          const by = BASE_Y + sy * 0.5;
+          const bz = dist * Math.sin(a);
+
+          const areas = [sy * sz, sy * sz, sx * sz, sx * sz, sx * sy, sx * sy];
+          let areaSum = 0;
+          const cdf = new Float32Array(6);
+          for (let f = 0; f < 6; f++) {
+            areaSum += areas[f];
+            cdf[f] = areaSum;
+          }
+          const ribW = 0.06 * (sx + sz);
+          for (let j = 0; j < 3200; j++) {
+            const pick = rng.rand() * areaSum;
+            let f = 0;
+            while (f < 5 && pick > cdf[f]) f++;
+            let lx = (rng.rand() - 0.5) * sx;
+            let ly = (rng.rand() - 0.5) * sy;
+            let lz = (rng.rand() - 0.5) * sz;
+            let nx = 0, nz = 0;
+            const sign = f % 2 ? 1 : -1;
+            if (f < 2) { lx = sign * sx * 0.5; nx = sign; }
+            else if (f < 4) { ly = sign * sy * 0.5; }
+            else { lz = sign * sz * 0.5; nz = sign; }
+
+            const isRib = (Math.abs(lx) < ribW && nx === 0) || (Math.abs(lz) < ribW && nz === 0);
+            const baseCol = isRib ? ribCol : boxCol;
+            const mult = rng.uniform(0.85, 1.1);
+            const wx = lx * cyaw + lz * syaw + bx;
+            const wy = ly + by;
+            const wz = -lx * syaw + lz * cyaw + bz;
+            const ta = 5.4 + delay + (ly / sy + 0.5) * 0.4 + (isRib ? 0.35 : 0);
+            push(wx, wy, wz, baseCol[0] * mult, baseCol[1] * mult, baseCol[2] * mult, ta);
+          }
+
+          for (const sgn of [-1, 1]) {
+            const cx0 = sgn * 0.07;
+            const cy0 = sy * 0.5 + 0.03;
+            for (let j = 0; j < 40; j++) {
+              const vx = rng.randn();
+              const vy = rng.randn();
+              const vz = rng.randn();
+              const inv = 0.055 / (Math.hypot(vx, vy, vz) || 1e-6);
+              const lx = cx0 + vx * inv;
+              const ly = cy0 + vy * inv;
+              const lz = vz * inv;
+              const wx = lx * cyaw + lz * syaw + bx;
+              const wy = ly + by;
+              const wz = -lx * syaw + lz * cyaw + bz;
+              push(wx, wy, wz, ribCol[0], ribCol[1], ribCol[2], 6.6 + delay);
+            }
+          }
+        }
+
+        return { n: N, nGround: N_GROUND, px, py, pz, cr, cg, cb, t0, gid, buildDone };
+      }
+
+      // ---------------------------------------------------------- fast renderer
+      const canvas = document.getElementById("screen");
+      const ctx = canvas.getContext("2d", { alpha: false });
+      const frameImgData = ctx.createImageData(W, H);
+      const frameBytes = frameImgData.data;
+      const frame32 = new Uint32Array(frameBytes.buffer);
+
+      // Reusable Z-buffer & cell buffers (zero allocations per frame!)
+      const cellZ = new Float32Array(N_CELLS);
+      const cellGid = new Int8Array(N_CELLS);
+      const cellR = new Uint8Array(N_CELLS);
+      const cellG = new Uint8Array(N_CELLS);
+      const cellB = new Uint8Array(N_CELLS);
+
+      function expandCellsToBuffer(out32) {
+        let cell = 0;
+        for (let r = 0; r < ROWS; r++) {
+          const yBase = r * CH;
+          for (let c = 0; c < COLS; c++, cell++) {
+            const g = cellGid[cell];
+            const xBase = c * CW;
+            if (g < 0) {
+              for (let dy = 0; dy < CH; dy++) {
+                const off = (yBase + dy) * W + xBase;
+                out32[off] = BLACK_32;
+                out32[off + 1] = BLACK_32;
+                out32[off + 2] = BLACK_32;
+                out32[off + 3] = BLACK_32;
+                out32[off + 4] = BLACK_32;
+              }
+              continue;
+            }
+            const rr = cellR[cell];
+            const gg = cellG[cell];
+            const bb = cellB[cell];
+            const fg32 = packRGBA(rr, gg, bb);
+            const bg32 = packRGBA((rr * 97) >> 8, (gg * 97) >> 8, (bb * 97) >> 8);
+            let gi = g * 35;
+            for (let dy = 0; dy < CH; dy++) {
+              const off = (yBase + dy) * W + xBase;
+              out32[off]     = GL_FLAT[gi]     ? fg32 : bg32;
+              out32[off + 1] = GL_FLAT[gi + 1] ? fg32 : bg32;
+              out32[off + 2] = GL_FLAT[gi + 2] ? fg32 : bg32;
+              out32[off + 3] = GL_FLAT[gi + 3] ? fg32 : bg32;
+              out32[off + 4] = GL_FLAT[gi + 4] ? fg32 : bg32;
+              gi += 5;
+            }
+          }
+        }
+      }
+
+      // Snow particles
+      const snowX = new Float32Array(NSNOW);
+      const snowY = new Float32Array(NSNOW);
+      const snowZ = new Float32Array(NSNOW);
+      const snowFall = new Float32Array(NSNOW);
+      const snowPhase = new Float32Array(NSNOW);
+      for (let i = 0; i < NSNOW; i++) {
+        snowX[i] = rng.uniform(-3, 3);
+        snowY[i] = rng.uniform(BASE_Y, 2.4);
+        snowZ[i] = rng.uniform(-3, 3);
+        snowFall[i] = rng.uniform(0.25, 0.7);
+        snowPhase[i] = rng.uniform(0, 6.28);
+      }
+
+      function updateSnow(dt, snowT) {
+        for (let i = 0; i < NSNOW; i++) {
+          let y = snowY[i] - snowFall[i] * dt;
+          let x = snowX[i] + Math.sin(snowT * 1.3 + snowPhase[i]) * 0.15 * dt;
+          if (y < BASE_Y) {
+            y = 2.4;
+            x = rng.uniform(-3, 3);
+          }
+          snowY[i] = y;
+          snowX[i] = x;
+        }
+      }
+
+      function drawSnow(angle, alpha) {
+        const ca = Math.cos(angle);
+        const sa = Math.sin(angle);
+        const inv = 1.0 - alpha;
+        const opaque = alpha >= 0.99;
+
+        for (let i = 0; i < NSNOW; i++) {
+          const x = snowX[i];
+          const y = snowY[i];
+          const z = snowZ[i];
+          const px = x * ca + z * sa;
+          const pz = -x * sa + z * ca;
+          const cy = y * COS_TILT - pz * SIN_TILT;
+          const cz = y * SIN_TILT + pz * COS_TILT;
+          const k = FOCAL / (CAM_DIST - cz);
+          const sx = (HALF_W + px * k) | 0;
+          const sy = (HALF_H - cy * k) | 0;
+          let sh = 0.5 + 0.5 * ((cz + 2.2) / 4.4);
+          if (sh < 0.5) sh = 0.5;
+          else if (sh > 1.0) sh = 1.0;
+          const v = (255 * sh) | 0;
+
+          if (opaque) {
+            const p32 = packRGBA(v, v, v);
+            for (let dy = 0; dy < 2; dy++) {
+              const yy = sy + dy;
+              if (yy < 0 || yy >= H) continue;
+              const rowOff = yy * W;
+              for (let dx = 0; dx < 2; dx++) {
+                const xx = sx + dx;
+                if (xx >= 0 && xx < W) frame32[rowOff + xx] = p32;
+              }
+            }
+          } else {
+            const va = v * alpha;
+            for (let dy = 0; dy < 2; dy++) {
+              const yy = sy + dy;
+              if (yy < 0 || yy >= H) continue;
+              const rowOff = yy * W;
+              for (let dx = 0; dx < 2; dx++) {
+                const xx = sx + dx;
+                if (xx < 0 || xx >= W) continue;
+                const b = (rowOff + xx) * 4;
+                frameBytes[b]     = (frameBytes[b]     * inv + va) | 0;
+                frameBytes[b + 1] = (frameBytes[b + 1] * inv + va) | 0;
+                frameBytes[b + 2] = (frameBytes[b + 2] * inv + va) | 0;
+              }
+            }
+          }
+        }
+      }
+
+      function renderTree(scene, t, angle, showAllGround) {
+        cellZ.fill(-1e9);
+        cellGid.fill(-1);
+
+        const ca = Math.cos(angle);
+        const sa = Math.sin(angle);
+        const { n, nGround, px, py, pz, cr, cg, cb, t0, gid } = scene;
+
+        for (let i = 0; i < n; i++) {
+          if (t0[i] > t && !(showAllGround && i < nGround)) continue;
+          const x = px[i];
+          const y = py[i];
+          const z = pz[i];
+          const rx = x * ca + z * sa;
+          const rz = -x * sa + z * ca;
+          const cy = y * COS_TILT - rz * SIN_TILT;
+          const cz = y * SIN_TILT + rz * COS_TILT;
+          const k = FOCAL / (CAM_DIST - cz);
+          const gx = Math.floor((HALF_W + rx * k) * INV_CW);
+          const gy = Math.floor((HALF_H - cy * k) * INV_CH);
+          if (gx < 0 || gx >= COLS || gy < 0 || gy >= ROWS) continue;
+          const cell = gy * COLS + gx;
+          if (cz >= cellZ[cell]) {
+            cellZ[cell] = cz;
+            cellGid[cell] = gid[i];
+            let sh = 0.45 + 0.55 * ((cz + 2.2) / 4.4);
+            if (sh < 0.45) sh = 0.45;
+            else if (sh > 1.0) sh = 1.0;
+            cellR[cell] = (cr[i] * sh) | 0;
+            cellG[cell] = (cg[i] * sh) | 0;
+            cellB[cell] = (cb[i] * sh) | 0;
+          }
+        }
+        expandCellsToBuffer(frame32);
+        drawSnow(angle, 1.0);
+      }
+
+      // ---------------------------------------------------------- image target
+      function buildImageTarget(imgEl, nPoints) {
+        const off = document.createElement("canvas");
+        off.width = W;
+        off.height = H;
+        const octx = off.getContext("2d", { willReadFrequently: true });
+
+        // Detect corner color from source image for clean aspect-ratio letterboxing
+        const probe = document.createElement("canvas");
+        probe.width = imgEl.naturalWidth || imgEl.width;
+        probe.height = imgEl.naturalHeight || imgEl.height;
+        const pctx = probe.getContext("2d", { willReadFrequently: true });
+        pctx.drawImage(imgEl, 0, 0);
+        const sw = probe.width;
+        const sh = probe.height;
+        const c1 = pctx.getImageData(0, 0, 1, 1).data;
+        const c2 = pctx.getImageData(sw - 1, 0, 1, 1).data;
+        const c3 = pctx.getImageData(0, sh - 1, 1, 1).data;
+        const c4 = pctx.getImageData(sw - 1, sh - 1, 1, 1).data;
+        const bgR = ((c1[0] + c2[0] + c3[0] + c4[0]) / 4) | 0;
+        const bgG = ((c1[1] + c2[1] + c3[1] + c4[1]) / 4) | 0;
+        const bgB = ((c1[2] + c2[2] + c3[2] + c4[2]) / 4) | 0;
+
+        octx.fillStyle = `rgb(${bgR},${bgG},${bgB})`;
+        octx.fillRect(0, 0, W, H);
+        const scale = Math.min(W / sw, H / sh);
+        const nw = Math.max(1, Math.round(sw * scale));
+        const nh = Math.max(1, Math.round(sh * scale));
+        octx.imageSmoothingEnabled = true;
+        octx.imageSmoothingQuality = "high";
+        octx.drawImage(imgEl, ((W - nw) / 2) | 0, ((H - nh) / 2) | 0, nw, nh);
+
+        const crispBytes = new Uint8ClampedArray(octx.getImageData(0, 0, W, H).data);
+        const crisp32 = new Uint32Array(crispBytes.buffer);
+
+        // Downsample crisp image to 115x161 character grid
+        const gridR = new Float32Array(N_CELLS);
+        const gridG = new Float32Array(N_CELLS);
+        const gridB = new Float32Array(N_CELLS);
+        for (let r = 0; r < ROWS; r++) {
+          const y0 = r * CH;
+          for (let c = 0; c < COLS; c++) {
+            const x0 = c * CW;
+            let sr = 0, sg = 0, sb = 0;
+            for (let dy = 0; dy < CH; dy++) {
+              let offB = ((y0 + dy) * W + x0) * 4;
+              for (let dx = 0; dx < CW; dx++, offB += 4) {
+                sr += crispBytes[offB];
+                sg += crispBytes[offB + 1];
+                sb += crispBytes[offB + 2];
+              }
+            }
+            const ci = r * COLS + c;
+            gridR[ci] = sr / 35;
+            gridG[ci] = sg / 35;
+            gridB[ci] = sb / 35;
+          }
+        }
+
+        const cIdx = [0, COLS - 1, (ROWS - 1) * COLS, N_CELLS - 1];
+        const cornerR = (gridR[cIdx[0]] + gridR[cIdx[1]] + gridR[cIdx[2]] + gridR[cIdx[3]]) * 0.25;
+        const cornerG = (gridG[cIdx[0]] + gridG[cIdx[1]] + gridG[cIdx[2]] + gridG[cIdx[3]]) * 0.25;
+        const cornerB = (gridB[cIdx[0]] + gridB[cIdx[1]] + gridB[cIdx[2]] + gridB[cIdx[3]]) * 0.25;
+
+        const fgScore = new Float32Array(N_CELLS);
+        const isFgCell = new Uint8Array(N_CELLS);
+        const weightCdf = new Float32Array(N_CELLS);
+        let wSum = 0;
+        for (let ci = 0; ci < N_CELLS; ci++) {
+          const dr = gridR[ci] - cornerR;
+          const dg = gridG[ci] - cornerG;
+          const db = gridB[ci] - cornerB;
+          const diff = Math.hypot(dr, dg, db);
+          const sc = Math.max(0, Math.min(1, (diff - 25.0) / 80.0));
+          fgScore[ci] = sc;
+          isFgCell[ci] = sc > 0.25 ? 1 : 0;
+          wSum += isFgCell[ci] ? 5.0 : 1.0;
+          weightCdf[ci] = wSum;
+        }
+
+        // Assign N target points to cells: guaranteed solid coverage + enriched emblem
+        const cellIds = new Int32Array(nPoints);
+        const baseReps = Math.max(1, Math.floor((nPoints - N_CELLS) / N_CELLS));
+        let ptr = 0;
+        for (let ci = 0; ci < N_CELLS; ci++) {
+          for (let k = 0; k < baseReps; k++) cellIds[ptr++] = ci;
+        }
+        while (ptr < nPoints) {
+          const targetW = rng.rand() * wSum;
+          let lo = 0, hi = N_CELLS - 1;
+          while (lo < hi) {
+            const mid = (lo + hi) >>> 1;
+            if (weightCdf[mid] < targetW) lo = mid + 1;
+            else hi = mid;
+          }
+          cellIds[ptr++] = lo;
+        }
+
+        const tcx = new Float32Array(nPoints);
+        const tcy = new Float32Array(nPoints);
+        const tcz = new Float32Array(nPoints);
+        const tcr = new Float32Array(nPoints);
+        const tcg = new Float32Array(nPoints);
+        const tcb = new Float32Array(nPoints);
+        const delay = new Float32Array(nPoints);
+        const fgList = [];
+        const bgList = [];
+
+        let radMax = 1e-5;
+        const radArr = new Float32Array(nPoints);
+        const angArr = new Float32Array(nPoints);
+
+        for (let i = 0; i < nPoints; i++) {
+          const ci = cellIds[i];
+          const r = (ci / COLS) | 0;
+          const c = ci - r * COLS;
+          const sx = (c + 0.5 + rng.uniform(-0.22, 0.22)) * CW;
+          const sy = (r + 0.5 + rng.uniform(-0.22, 0.22)) * CH;
+          const cz = 0.55 * fgScore[ci] + rng.uniform(-0.02, 0.02);
+          const kInv = (CAM_DIST - cz) / FOCAL;
+          const cx = (sx - HALF_W) * kInv;
+          const cy = (HALF_H - sy) * kInv;
+
+          tcx[i] = cx;
+          tcy[i] = cy;
+          tcz[i] = cz;
+          tcr[i] = gridR[ci];
+          tcg[i] = gridG[ci];
+          tcb[i] = gridB[ci];
+
+          const rad = Math.hypot(cx, cy);
+          const ang = Math.atan2(cy, cx);
+          radArr[i] = rad;
+          angArr[i] = ang;
+          if (rad > radMax) radMax = rad;
+          if (isFgCell[ci]) fgList.push(i);
+          else bgList.push(i);
+        }
+
+        for (let i = 0; i < nPoints; i++) {
+          const nr = Math.min(1, radArr[i] / radMax);
+          const na = (angArr[i] + Math.PI) / (2 * Math.PI);
+          delay[i] = Math.min(0.34, 0.24 * nr + 0.10 * na);
+        }
+
+        // Pre-sort foreground & background target orders for smooth polar-ring pairing
+        fgList.sort((a, b) => (angArr[a] + 0.35 * (tcx[a] / radMax)) - (angArr[b] + 0.35 * (tcx[b] / radMax)));
+        bgList.sort((a, b) => {
+          const ra = Math.min(13, ((radArr[a] / radMax) * 14) | 0);
+          const rb = Math.min(13, ((radArr[b] / radMax) * 14) | 0);
+          return ra !== rb ? ra - rb : angArr[a] - angArr[b];
+        });
+
+        return {
+          crispBytes,
+          crisp32,
+          tcx,
+          tcy,
+          tcz,
+          tcr,
+          tcg,
+          tcb,
+          delay,
+          fgOrder: Int32Array.from(fgList),
+          bgOrder: Int32Array.from(bgList),
+          nFg: fgList.length,
+        };
+      }
+
+      function computeToCamera(px, py, pz, angle, outX, outY, outZ) {
+        const ca = Math.cos(angle);
+        const sa = Math.sin(angle);
+        const n = px.length;
+        for (let i = 0; i < n; i++) {
+          const x = px[i];
+          const y = py[i];
+          const z = pz[i];
+          const rx = x * ca + z * sa;
+          const rz = -x * sa + z * ca;
+          outX[i] = rx;
+          outY[i] = y * COS_TILT - rz * SIN_TILT;
+          outZ[i] = y * SIN_TILT + rz * COS_TILT;
+        }
+      }
+
+      function rasterizeCamExact(cx, cy, cz, cr, cg, cb, gid, out32) {
+        cellZ.fill(-1e9);
+        cellGid.fill(-1);
+        const n = cx.length;
+        for (let i = 0; i < n; i++) {
+          const z = cz[i];
+          const k = FOCAL / (CAM_DIST - z);
+          const gx = Math.floor((HALF_W + cx[i] * k) * INV_CW);
+          const gy = Math.floor((HALF_H - cy[i] * k) * INV_CH);
+          if (gx < 0 || gx >= COLS || gy < 0 || gy >= ROWS) continue;
+          const cell = gy * COLS + gx;
+          if (z >= cellZ[cell]) {
+            cellZ[cell] = z;
+            cellGid[cell] = gid[i];
+            cellR[cell] = cr[i] | 0;
+            cellG[cell] = cg[i] | 0;
+            cellB[cell] = cb[i] | 0;
+          }
+        }
+        expandCellsToBuffer(out32);
+      }
+
+      function pairTreeToImage(srcX, srcY, target, dstX, dstY, dstZ, dstR, dstG, dstB, dstDelay) {
+        const n = srcX.length;
+        const rad = new Float32Array(n);
+        const ang = new Float32Array(n);
+        const order = new Int32Array(n);
+        for (let i = 0; i < n; i++) {
+          const dy = srcY[i] - 0.15;
+          rad[i] = Math.hypot(srcX[i], dy);
+          ang[i] = Math.atan2(dy, srcX[i]);
+          order[i] = i;
+        }
+        order.sort((a, b) => rad[a] - rad[b]);
+
+        const nFg = target.nFg;
+        const srcFg = order.subarray(0, nFg);
+        const srcBg = order.subarray(nFg);
+        srcFg.sort((a, b) => ang[a] - ang[b]);
+
+        let rMax = 1e-5;
+        for (let i = 0; i < srcBg.length; i++) {
+          const r = rad[srcBg[i]];
+          if (r > rMax) rMax = r;
+        }
+        srcBg.sort((a, b) => {
+          const ra = Math.min(13, ((rad[a] / rMax) * 14) | 0);
+          const rb = Math.min(13, ((rad[b] / rMax) * 14) | 0);
+          return ra !== rb ? ra - rb : ang[a] - ang[b];
+        });
+
+        const { tcx, tcy, tcz, tcr, tcg, tcb, delay, fgOrder, bgOrder } = target;
+        for (let i = 0; i < nFg; i++) {
+          const si = srcFg[i];
+          const ti = fgOrder[i];
+          dstX[si] = tcx[ti];
+          dstY[si] = tcy[ti];
+          dstZ[si] = tcz[ti];
+          dstR[si] = tcr[ti];
+          dstG[si] = tcg[ti];
+          dstB[si] = tcb[ti];
+          dstDelay[si] = delay[ti] * 0.75;
+        }
+        for (let i = 0; i < srcBg.length; i++) {
+          const si = srcBg[i];
+          const ti = bgOrder[i];
+          dstX[si] = tcx[ti];
+          dstY[si] = tcy[ti];
+          dstZ[si] = tcz[ti];
+          dstR[si] = tcr[ti];
+          dstG[si] = tcg[ti];
+          dstB[si] = tcb[ti];
+          dstDelay[si] = delay[ti];
+        }
+      }
+
+      function renderVortexMorph(
+        m, gid, progress, swirlDir, shadeFrom, shadeTo, fadeAfterIdx
+      ) {
+        cellZ.fill(-1e9);
+        cellGid.fill(-1);
+
+        const n = gid.length;
+        const invSpan = 1.0 / 0.66;
+        const swirlAmp = swirlDir * 1.45;
+        const { sx, sy, sz, sr, sg, sb, dx, dy, dz, dr, dg, db, delay } = m;
+
+        for (let i = 0; i < n; i++) {
+          let u = (progress - delay[i]) * invSpan;
+          if (u <= 0) u = 0;
+          else if (u >= 1) u = 1;
+          else u = u * u * (3 - 2 * u);
+
+          let rr, gg, bb;
+          let zBias = 0;
+          if (fadeAfterIdx >= 0 && i >= fadeAfterIdx) {
+            const fadeU = u * 1.25;
+            if (fadeU >= 0.92) continue;
+            const keepAlpha = 1.0 - fadeU;
+            rr = sr[i] * keepAlpha;
+            gg = sg[i] * keepAlpha;
+            bb = sb[i] * keepAlpha;
+            zBias = -0.4 * fadeU;
+          } else {
+            const invU = 1.0 - u;
+            rr = sr[i] * invU + dr[i] * u;
+            gg = sg[i] * invU + dg[i] * u;
+            bb = sb[i] * invU + db[i] * u;
+          }
+
+          const invU = 1.0 - u;
+          const x = sx[i] * invU + dx[i] * u;
+          const y = sy[i] * invU + dy[i] * u;
+          const z = sz[i] * invU + dz[i] * u;
+
+          const arc = Math.sin(Math.PI * u);
+          const theta = swirlAmp * arc;
+          const ct = Math.cos(theta);
+          const st = Math.sin(theta);
+          const rx = x * ct - y * st;
+          const ry = x * st + y * ct;
+          const rz = z + 0.75 * arc + zBias;
+
+          const k = FOCAL / (CAM_DIST - rz);
+          const gx = Math.floor((HALF_W + rx * k) * INV_CW);
+          const gy = Math.floor((HALF_H - ry * k) * INV_CH);
+          if (gx < 0 || gx >= COLS || gy < 0 || gy >= ROWS) continue;
+          const cell = gy * COLS + gx;
+          if (rz >= cellZ[cell]) {
+            cellZ[cell] = rz;
+            cellGid[cell] = gid[i];
+            let dSh = 0.45 + 0.55 * ((rz + 2.2) / 4.4);
+            if (dSh < 0.45) dSh = 0.45;
+            else if (dSh > 1.0) dSh = 1.0;
+            const sbBlend = shadeFrom * invU + shadeTo * u;
+            const sh = dSh * (1.0 - sbBlend) + sbBlend;
+            const rOut = rr * sh;
+            const gOut = gg * sh;
+            const bOut = bb * sh;
+            cellR[cell] = rOut > 255 ? 255 : rOut | 0;
+            cellG[cell] = gOut > 255 ? 255 : gOut | 0;
+            cellB[cell] = bOut > 255 ? 255 : bOut | 0;
+          }
+        }
+        expandCellsToBuffer(frame32);
+      }
+
+      function renderLightSweep(fromBytes, from32, toBytes, to32, progress, reverse) {
+        const p = Math.max(0, Math.min(1, progress));
+        const front = reverse ? (1.0 - p) * 1.35 - 0.175 : p * 1.35 - 0.175;
+        const loEdge = front - 0.16;
+        const hiEdge = front + 0.16;
+        const invSpan = 1.0 / 0.32;
+        const glowPeak = Math.sin(Math.PI * p) * 72.0;
+        const total = W * H;
+
+        for (let i = 0; i < total; i++) {
+          const d = DIAG_MAP[i];
+          if (d <= loEdge) {
+            frame32[i] = reverse ? from32[i] : to32[i];
+            continue;
+          }
+          if (d >= hiEdge) {
+            frame32[i] = reverse ? to32[i] : from32[i];
+            continue;
+          }
+          const t = reverse ? (d - loEdge) * invSpan : (hiEdge - d) * invSpan;
+          const b = t * t * (3 - 2 * t);
+          const invB = 1.0 - b;
+          const g = Math.max(0, 1.0 - Math.abs(d - front) * 9.0);
+          const glow = g * g * g * glowPeak;
+          const o = i * 4;
+          const r = fromBytes[o] * invB + toBytes[o] * b + glow;
+          const gr = fromBytes[o + 1] * invB + toBytes[o + 1] * b + glow;
+          const bl = fromBytes[o + 2] * invB + toBytes[o + 2] * b + glow;
+          frameBytes[o]     = r > 255 ? 255 : r | 0;
+          frameBytes[o + 1] = gr > 255 ? 255 : gr | 0;
+          frameBytes[o + 2] = bl > 255 ? 255 : bl | 0;
+          frameBytes[o + 3] = 255;
+        }
+      }
+
+      function renderImageHold(target, phaseT, angle) {
+        frame32.set(target.crisp32);
+        const sheenP = (phaseT - 1.4) / 1.4;
+        if (sheenP > 0 && sheenP < 1) {
+          const front = sheenP * 1.5 - 0.25;
+          const peak = Math.sin(Math.PI * sheenP) * 40.0;
+          const { crispBytes } = target;
+          const total = W * H;
+          for (let i = 0; i < total; i++) {
+            const dist = Math.abs(DIAG_MAP[i] - front);
+            if (dist >= 0.10) continue;
+            const g = 1.0 - dist * 10.0;
+            const gloss = g * g * g * peak;
+            const o = i * 4;
+            const r = crispBytes[o] + gloss;
+            const gr = crispBytes[o + 1] + gloss;
+            const b = crispBytes[o + 2] + gloss;
+            frameBytes[o]     = r > 255 ? 255 : r | 0;
+            frameBytes[o + 1] = gr > 255 ? 255 : gr | 0;
+            frameBytes[o + 2] = b > 255 ? 255 : b | 0;
+          }
+        }
+        drawSnow(angle, 0.82);
+      }
+
+      // ------------------------------------------------------------- main state
+      const scene = buildScene();
+      const N = scene.n;
+
+      // Precomputed reverse-collapse world coordinates (ground stays snow, upper swirls to center)
+      const revWorldX = new Float32Array(scene.px);
+      const revWorldY = new Float32Array(scene.py);
+      const revWorldZ = new Float32Array(scene.pz);
+      const revColR = new Float32Array(N);
+      const revColG = new Float32Array(N);
+      const revColB = new Float32Array(N);
+      revColR.set(scene.cr.subarray(0, scene.nGround));
+      revColG.set(scene.cg.subarray(0, scene.nGround));
+      revColB.set(scene.cb.subarray(0, scene.nGround));
+      for (let i = scene.nGround; i < N; i++) {
+        const a = rng.rand() * Math.PI * 2;
+        const r = 0.65 * Math.sqrt(rng.rand());
+        revWorldX[i] = r * Math.cos(a);
+        revWorldY[i] = BASE_Y - 0.02;
+        revWorldZ[i] = r * Math.sin(a);
+      }
+
+      // Reusable morph buffers
+      const mTreeX = new Float32Array(N);
+      const mTreeY = new Float32Array(N);
+      const mTreeZ = new Float32Array(N);
+      const mImgX = new Float32Array(N);
+      const mImgY = new Float32Array(N);
+      const mImgZ = new Float32Array(N);
+      const mImgR = new Float32Array(N);
+      const mImgG = new Float32Array(N);
+      const mImgB = new Float32Array(N);
+      const mDelayIn = new Float32Array(N);
+      const mDelayOut = new Float32Array(N);
+      const mRevX = new Float32Array(N);
+      const mRevY = new Float32Array(N);
+      const mRevZ = new Float32Array(N);
+      const asciiBytes = new Uint8ClampedArray(W * H * 4);
+      const ascii32 = new Uint32Array(asciiBytes.buffer);
+
+      let target = null;
+      let morphPaired = false;
+
+      const state = {
+        phase: "BUILD",
+        t: 0.0,
+        snowT: 0.0,
+        angle: 0.0,
+        cycle: 0,
+        paused: false,
+        lastMs: performance.now(),
+      };
+
+      const PHASE_NAMES = {
+        BUILD: "Dựng cây thông",
+        TREE_HOLD: "Xoay cây thông",
+        MORPH_TO_IMG: "Xoáy hạt 3D → Logo",
+        IMG_HOLD: "Hiển thị Logo",
+        MORPH_TO_TREE: "Xoáy hạt 3D → Tuyết",
+      };
+
+      const phaseLabel = document.getElementById("phaseLabel");
+      const btnPause = document.getElementById("btnPause");
+      let lastLabel = "";
+      function syncPhaseLabel() {
+        const text = state.paused ? "Đang tạm dừng" : (PHASE_NAMES[state.phase] || "");
+        if (text !== lastLabel) {
+          phaseLabel.textContent = text;
+          lastLabel = text;
+        }
+      }
+
+      function startMorphToImg() {
+        if (!target) return;
+        computeToCamera(scene.px, scene.py, scene.pz, state.angle, mTreeX, mTreeY, mTreeZ);
+        pairTreeToImage(mTreeX, mTreeY, target, mImgX, mImgY, mImgZ, mImgR, mImgG, mImgB, mDelayIn);
+        rasterizeCamExact(mImgX, mImgY, mImgZ, mImgR, mImgG, mImgB, scene.gid, ascii32);
+        morphPaired = true;
+        state.phase = "MORPH_TO_IMG";
+        state.t = 0.0;
+      }
+
+      function startMorphToTree() {
+        if (!target) return;
+        if (!morphPaired) {
+          computeToCamera(scene.px, scene.py, scene.pz, state.angle, mTreeX, mTreeY, mTreeZ);
+          pairTreeToImage(mTreeX, mTreeY, target, mImgX, mImgY, mImgZ, mImgR, mImgG, mImgB, mDelayIn);
+          rasterizeCamExact(mImgX, mImgY, mImgZ, mImgR, mImgG, mImgB, scene.gid, ascii32);
+          morphPaired = true;
+        }
+        computeToCamera(revWorldX, revWorldY, revWorldZ, state.angle, mRevX, mRevY, mRevZ);
+        for (let i = 0; i < N; i++) mDelayOut[i] = 0.34 - mDelayIn[i];
+        state.phase = "MORPH_TO_TREE";
+        state.t = 0.0;
+      }
+
+      const morphInView = {
+        sx: mTreeX, sy: mTreeY, sz: mTreeZ, sr: scene.cr, sg: scene.cg, sb: scene.cb,
+        dx: mImgX,  dy: mImgY,  dz: mImgZ,  dr: mImgR,    dg: mImgG,    db: mImgB,
+        delay: mDelayIn,
+      };
+      const morphOutView = {
+        sx: mImgX,  sy: mImgY,  sz: mImgZ,  sr: mImgR,    sg: mImgG,    sb: mImgB,
+        dx: mRevX,  dy: mRevY,  dz: mRevZ,  dr: revColR,  dg: revColG,  db: revColB,
+        delay: mDelayOut,
+      };
+
+      function replayAll() {
+        state.phase = "BUILD";
+        state.t = 0.0;
+        state.cycle = 0;
+        morphPaired = false;
+      }
+
+      function togglePause() {
+        state.paused = !state.paused;
+        btnPause.innerHTML = (state.paused ? "Tiếp tục" : "Tạm dừng") + "<kbd>Space</kbd>";
+        syncPhaseLabel();
+      }
+
+      function jumpNextPhase() {
+        if (!target) {
+          state.t = 0.0;
+          return;
+        }
+        if (state.phase === "BUILD") {
+          state.phase = "TREE_HOLD";
+          state.t = 0.0;
+        } else if (state.phase === "TREE_HOLD") {
+          startMorphToImg();
+        } else if (state.phase === "MORPH_TO_IMG") {
+          state.phase = "IMG_HOLD";
+          state.t = 0.0;
+        } else if (state.phase === "IMG_HOLD") {
+          startMorphToTree();
+        } else if (state.phase === "MORPH_TO_TREE") {
+          state.cycle += 1;
+          state.phase = "BUILD";
+          state.t = 0.15;
+        }
+      }
+
+      // ---------------------------------------------------------- image loader
+      function applyLoadedImage(imgEl) {
+        target = buildImageTarget(imgEl, N);
+        morphPaired = false;
+      }
+
+      function loadImageUrl(url, allowFallback) {
+        const img = new Image();
+        img.crossOrigin = "anonymous";
+        img.onload = () => {
+          try {
+            applyLoadedImage(img);
+          } catch (_securityErr) {
+            if (allowFallback && FALLBACK_LOGO_DATA_URL.startsWith("data:image/")) {
+              loadImageUrl(FALLBACK_LOGO_DATA_URL, false);
+            }
+          }
+        };
+        img.onerror = () => {
+          if (allowFallback && FALLBACK_LOGO_DATA_URL.startsWith("data:image/")) {
+            loadImageUrl(FALLBACK_LOGO_DATA_URL, false);
+          }
+        };
+        img.src = url;
+      }
+
+      function loadImageFile(file) {
+        if (!file || !file.type.startsWith("image/")) return;
+        const reader = new FileReader();
+        reader.onload = () => {
+          const img = new Image();
+          img.onload = () => {
+            applyLoadedImage(img);
+            startMorphToImg();
+          };
+          img.src = String(reader.result);
+        };
+        reader.readAsDataURL(file);
+      }
+
+      // Allow ?img=other.png on GitHub Pages URL
+      const params = new URLSearchParams(window.location.search);
+      const customImg = params.get("img");
+      loadImageUrl(customImg || DEFAULT_IMAGE, !customImg);
+
+      // -------------------------------------------------------------- controls
+      btnPause.addEventListener("click", togglePause);
+      document.getElementById("btnReplay").addEventListener("click", replayAll);
+      document.getElementById("btnNext").addEventListener("click", jumpNextPhase);
+
+      const fileInput = document.getElementById("fileInput");
+      document.getElementById("btnUpload").addEventListener("click", () => fileInput.click());
+      fileInput.addEventListener("change", () => {
+        if (fileInput.files && fileInput.files[0]) loadImageFile(fileInput.files[0]);
+        fileInput.value = "";
+      });
+
+      const canvasWrap = document.getElementById("canvasWrap");
+      canvasWrap.addEventListener("dragover", (e) => {
+        e.preventDefault();
+        canvasWrap.classList.add("dragover");
+      });
+      canvasWrap.addEventListener("dragleave", () => canvasWrap.classList.remove("dragover"));
+      canvasWrap.addEventListener("drop", (e) => {
+        e.preventDefault();
+        canvasWrap.classList.remove("dragover");
+        if (e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0]) {
+          loadImageFile(e.dataTransfer.files[0]);
+        }
+      });
+
+      window.addEventListener("keydown", (e) => {
+        if (e.code === "Space") {
+          e.preventDefault();
+          togglePause();
+        } else if (e.key === "r" || e.key === "R") {
+          replayAll();
+        } else if (e.key === "n" || e.key === "N" || e.code === "ArrowRight") {
+          jumpNextPhase();
+        }
+      });
+
+      // --------------------------------------------------------- animation loop
+      function renderNextFrame() {
+        let ph = state.phase;
+        if (ph === "BUILD") {
+          const buildT = state.t;
+          if (buildT >= scene.buildDone && target) {
+            state.phase = "TREE_HOLD";
+            state.t = 0.0;
+          }
+          renderTree(scene, buildT, state.angle, state.cycle > 0);
+          return;
+        }
+
+        if (!target) {
+          renderTree(scene, scene.buildDone + 1.0, state.angle, false);
+          return;
+        }
+
+        if (ph === "TREE_HOLD") {
+          if (state.t < TREE_HOLD_SEC) {
+            renderTree(scene, scene.buildDone + 1.0, state.angle, false);
+            return;
+          }
+          startMorphToImg();
+          ph = state.phase;
+        }
+
+        if (ph === "MORPH_TO_IMG") {
+          if (!morphPaired) startMorphToImg();
+          if (state.t < VORTEX_IN_SEC) {
+            const p = state.t / VORTEX_IN_SEC;
+            renderVortexMorph(morphInView, scene.gid, p, 1.0, 0.0, 1.0, -1);
+            drawSnow(state.angle, 1.0 - 0.18 * p);
+            return;
+          }
+          if (state.t < MORPH_TO_IMG_SEC) {
+            const sp = (state.t - VORTEX_IN_SEC) / SWEEP_IN_SEC;
+            renderLightSweep(asciiBytes, ascii32, target.crispBytes, target.crisp32, sp, false);
+            drawSnow(state.angle, 0.82);
+            return;
+          }
+          state.phase = "IMG_HOLD";
+          state.t = 0.0;
+          ph = "IMG_HOLD";
+        }
+
+        if (ph === "IMG_HOLD") {
+          if (state.t < IMG_HOLD_SEC) {
+            renderImageHold(target, state.t, state.angle);
+            return;
+          }
+          startMorphToTree();
+          ph = state.phase;
+        }
+
+        if (ph === "MORPH_TO_TREE") {
+          if (!morphPaired) startMorphToTree();
+          if (state.t < SWEEP_OUT_SEC) {
+            const sp = state.t / SWEEP_OUT_SEC;
+            renderLightSweep(target.crispBytes, target.crisp32, asciiBytes, ascii32, sp, true);
+            drawSnow(state.angle, 0.82);
+            return;
+          }
+          if (state.t < MORPH_TO_TREE_SEC) {
+            const p = (state.t - SWEEP_OUT_SEC) / VORTEX_OUT_SEC;
+            renderVortexMorph(morphOutView, scene.gid, p, -1.0, 1.0, 0.0, scene.nGround);
+            drawSnow(state.angle, 0.82 + 0.18 * p);
+            return;
+          }
+          state.cycle += 1;
+          state.phase = "BUILD";
+          state.t = 0.15;
+          renderTree(scene, state.t, state.angle, true);
+        }
+      }
+
+      function tick(now) {
+        const dt = state.paused ? 0 : Math.min((now - state.lastMs) * 0.001, 0.1);
+        state.lastMs = now;
+        state.t += dt;
+        state.snowT += dt;
+        if (state.phase === "BUILD" || state.phase === "TREE_HOLD") {
+          state.angle += dt * 0.5;
+        }
+        updateSnow(dt, state.snowT);
+        renderNextFrame();
+        ctx.putImageData(frameImgData, 0, 0);
+        syncPhaseLabel();
+        requestAnimationFrame(tick);
+      }
+
+      requestAnimationFrame(tick);
+    })();
+  </script>
+</body>
+</html>
