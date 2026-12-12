@@ -1,8 +1,8 @@
 """
 Christmas tree made of text characters, drawn as a spinning 3D point cloud
-in a Tkinter window, then morphing in a 3D particle vortex into a target
-image (logo.png) and seamlessly looping back. Only needs numpy (Tkinter ships
-with Python).
+in a Tkinter window, then smoothly fading into a target logo
+(White on transparent.png) and seamlessly fading back. Only needs numpy
+(Tkinter ships with Python).
 
     py -m pip install numpy
     py christmas_tree.py [optional_image_path]
@@ -25,11 +25,11 @@ W = H = 805
 rng = np.random.default_rng(7)
 
 # ------------------------------------------------------------- cycle config --
-DEFAULT_IMAGE = "logo.png"   # image in the same folder (or pass path as CLI arg)
-TREE_HOLD_SEC = 5.0          # seconds to spin after the tree finishes building
-MORPH_TO_IMG_SEC = 2.8       # 3D vortex morph + diagonal light-sweep reveal
-IMG_HOLD_SEC = 5.0           # seconds to showcase the target image
-MORPH_TO_TREE_SEC = 2.6      # ASCII dissolve + 3D vortex back into snow
+DEFAULT_IMAGE = "White on transparent.png"   # image in the same folder (or CLI arg)
+TREE_HOLD_SEC = 30.0         # seconds to display the tree after building
+FADE_TO_IMG_SEC = 1.6        # smooth fade from Christmas tree to logo
+IMG_HOLD_SEC = 10.0          # seconds to showcase the target logo
+FADE_TO_TREE_SEC = 1.6       # smooth fade from logo back to Christmas tree
 
 # ---------------------------------------------------------------- geometry --
 TREE_H, TREE_R, BASE_Y, TIERS = 2.5, 1.15, -1.2, 5
@@ -245,17 +245,19 @@ def resize_bilinear(src, out_h, out_w):
     return np.clip(top * (1.0 - wy) + bot * wy + 0.5, 0, 255).astype(np.uint8)
 
 
-def fit_to_canvas(src, out_h, out_w):
-    """Fit RGB image into (out_h, out_w) preserving aspect ratio with corner-color fill."""
-    sh, sw = src.shape[:2]
+def fit_to_canvas(src, out_h, out_w, bg_color=None):
+    """Fit image into (out_h, out_w) preserving aspect ratio with solid fill."""
+    sh, sw, ch = src.shape
     scale = min(out_w / sw, out_h / sh)
     nw, nh = max(1, int(round(sw * scale))), max(1, int(round(sh * scale)))
     resized = resize_bilinear(src, nh, nw)
     if nh == out_h and nw == out_w:
         return resized
-    # Fill border with average of the 4 corner pixels
-    bg = np.mean([src[0, 0], src[0, -1], src[-1, 0], src[-1, -1]], axis=0).astype(np.uint8)
-    canvas = np.empty((out_h, out_w, 3), dtype=np.uint8)
+    if bg_color is not None:
+        bg = np.asarray(bg_color, dtype=np.uint8)
+    else:
+        bg = np.mean([src[0, 0], src[0, -1], src[-1, 0], src[-1, -1]], axis=0).astype(np.uint8)
+    canvas = np.empty((out_h, out_w, ch), dtype=np.uint8)
     canvas[:] = bg
     y0 = (out_h - nh) // 2
     x0 = (out_w - nw) // 2
@@ -287,22 +289,49 @@ def _parse_ppm(raw):
 
 
 def load_target_image(path, tk_root=None):
-    """Load an image file into an (H, W, 3) uint8 array (Pillow if available, else Tk)."""
+    """Load an image file -> (rgb_hw3, alpha_hw_or_None, is_transparent_bg).
+
+    Transparent images are composited cleanly over pure black (no background box).
+    """
     if not path or not os.path.isfile(path):
         return None
     try:
         pil_image = importlib.import_module("PIL.Image")
         with pil_image.open(path) as im:
-            arr = np.asarray(im.convert("RGB"), dtype=np.uint8)
-        return fit_to_canvas(arr, H, W)
+            rgba = np.asarray(im.convert("RGBA"), dtype=np.uint8)
+        corners_a = (
+            int(rgba[0, 0, 3]) + int(rgba[0, -1, 3])
+            + int(rgba[-1, 0, 3]) + int(rgba[-1, -1, 3])
+        ) * 0.25
+        if corners_a < 250.0:
+            a = rgba[..., 3:4].astype(np.float32) / np.float32(255.0)
+            rgb = np.clip(rgba[..., :3].astype(np.float32) * a + 0.5, 0, 255).astype(np.uint8)
+            rgb_fit = fit_to_canvas(rgb, H, W, bg_color=(0, 0, 0))
+            a_fit = fit_to_canvas(rgba[..., 3:4], H, W, bg_color=(0,))[..., 0].astype(np.float32) / np.float32(255.0)
+            return rgb_fit, a_fit, True
+        return fit_to_canvas(rgba[..., :3], H, W), None, False
     except Exception:
         pass
     if tk_root is not None:
         import tkinter as tk
         photo = tk.PhotoImage(file=path, master=tk_root)
+        pw, ph = photo.width(), photo.height()
+        corners = (
+            (0, 0),
+            (max(0, pw - 1), 0),
+            (0, max(0, ph - 1)),
+            (max(0, pw - 1), max(0, ph - 1)),
+        )
+        is_trans = any(photo.transparency_get(cx, cy) for cx, cy in corners)
+        if is_trans:
+            raw = tk_root.tk.call(photo.name, "data", "-format", "ppm", "-background", "#000000")
+            arr = _parse_ppm(raw)
+            rgb_fit = fit_to_canvas(arr, H, W, bg_color=(0, 0, 0))
+            alpha_est = rgb_fit.max(axis=2).astype(np.float32) / np.float32(255.0)
+            return rgb_fit, alpha_est, True
         raw = tk_root.tk.call(photo.name, "data", "-format", "ppm")
         arr = _parse_ppm(raw)
-        return fit_to_canvas(arr, H, W)
+        return fit_to_canvas(arr, H, W), None, False
     return None
 
 
@@ -328,13 +357,12 @@ GL = np.array([[[c == "#" for c in row] for row in GLYPH_ROWS[ch]] for ch in "01
 GL = np.concatenate([GL, np.zeros((1, CH, CW), bool)])      # last entry = empty cell (index -1)
 NSNOW = 380
 
-# Precompute normalized diagonal coordinate [0..1] for light-sweep transitions
-_yy, _xx = np.mgrid[0:H, 0:W]
-DIAG_MAP = ((_xx / float(W) + _yy / float(H)) * 0.5).astype(np.float32)
 
-
-def smoothstep(x):
-    x = np.clip(x, 0.0, 1.0)
+def smoothstep(x: float) -> float:
+    if x <= 0.0:
+        return 0.0
+    if x >= 1.0:
+        return 1.0
     return x * x * (3.0 - 2.0 * x)
 
 
@@ -497,14 +525,9 @@ def draw_snow(img, snow, angle, alpha=1.0):
                 img[yy, xx] = (img[yy, xx] * inv + v[m, None] * a).astype(np.uint8)
 
 
-def render_tree(scene, snow, t, angle, show_all_ground=False, target=None, decal_opacity=1.0):
-    """Render the Christmas tree scene at build time t and rotation angle."""
-    if show_all_ground:
-        mask = scene.t0 <= t
-        mask[:scene.n_ground] = True
-        vis = np.nonzero(mask)[0]
-    else:
-        vis = np.nonzero(scene.t0 <= t)[0]
+def render_tree_core(scene, t, angle, target=None, decal_opacity=1.0):
+    """Render the Christmas tree + gift-box decals without falling snow."""
+    vis = np.nonzero(scene.t0 <= t)[0]
     cam = to_camera(scene.pos[vis], angle)
     sx, sy, cz = project_cam(cam)
     img = rasterize_cells(
@@ -515,90 +538,45 @@ def render_tree(scene, snow, t, angle, show_all_ground=False, target=None, decal
             img, _CELL_Z_BUF.reshape(ROWS, COLS), scene.gift_faces,
             target, angle, t, opacity=decal_opacity,
         )
+    return img
+
+
+def render_tree(scene, snow, t, angle, target=None, decal_opacity=1.0):
+    """Render the Christmas tree scene at build time t and rotation angle."""
+    img = render_tree_core(scene, t, angle, target=target, decal_opacity=decal_opacity)
     draw_snow(img, snow, angle)
     return img
 
 
-# ------------------------------------------------------- morph target -------
+# ------------------------------------------------------- target logo --------
 class ImageTarget:
-    """Precomputed 3D particle target + ASCII/crisp layers for a target RGB image."""
+    """Precomputed crisp logo layer + cropped foreground emblem for gift decals."""
 
-    def __init__(self, img_rgb, n_points):
+    def __init__(self, img_rgb, alpha_map=None, is_transparent_bg=False):
         self.rgb = img_rgb.astype(np.uint8)
         self.rgb_f = self.rgb.astype(np.float32)
-
-        # Downsample crisp image to the 115x161 character grid
-        grid_col = self.rgb.reshape(ROWS, CH, COLS, CW, 3).mean(axis=(1, 3)).astype(np.float32)
-        corner_bg = np.mean(
-            [grid_col[0, 0], grid_col[0, -1], grid_col[-1, 0], grid_col[-1, -1]], axis=0
-        )
-        diff = np.linalg.norm(grid_col - corner_bg[None, None, :], axis=2)
-        fg_score = np.clip((diff - 25.0) / 80.0, 0.0, 1.0)    # 1.0 on logo mark, 0.0 on bg
-        is_fg_cell = fg_score > 0.25
-
-        # Assign every point in the N-point cloud to a target cell so coverage is 100% solid
-        n_cells = ROWS * COLS
-        flat_col = grid_col.reshape(n_cells, 3)
-        flat_fg = fg_score.reshape(n_cells)
-        flat_is_fg = is_fg_cell.reshape(n_cells)
-
-        # Every cell gets base copies; extra particles enrich the foreground emblem
-        base_reps = max(1, (n_points - n_cells) // n_cells)
-        cell_ids = np.repeat(np.arange(n_cells, dtype=np.int32), base_reps)
-        rem = n_points - len(cell_ids)
-        if rem > 0:
-            weights = np.where(flat_is_fg, 5.0, 1.0)
-            weights /= weights.sum()
-            extra = rng.choice(n_cells, size=rem, p=weights).astype(np.int32)
-            cell_ids = np.concatenate([cell_ids, extra])
-
-        cr = cell_ids // COLS
-        cc = cell_ids % COLS
-
-        # Target screen position inside each cell (center + tiny jitter for natural flight)
-        sx = (cc + 0.5 + rng.uniform(-0.22, 0.22, n_points)) * CW
-        sy = (cr + 0.5 + rng.uniform(-0.22, 0.22, n_points)) * CH
-
-        # Foreground logo floats gently forward in Z so it pops with 3D depth and wins z-sort
-        fg_pts = flat_fg[cell_ids].astype(np.float32)
-        cz = (0.55 * fg_pts + rng.uniform(-0.02, 0.02, n_points)).astype(np.float32)
-        k_inv = (np.float32(CAM_DIST) - cz) / np.float32(FOCAL)
-        cx = (sx.astype(np.float32) - np.float32(W * 0.5)) * k_inv
-        cy = (np.float32(H * 0.5) - sy.astype(np.float32)) * k_inv
-
-        self.cam = np.stack([cx, cy, cz], axis=1).astype(np.float32)
-        self.col = flat_col[cell_ids].astype(np.float32)
-        self.is_fg = flat_is_fg[cell_ids]
-        self.n_fg = int(self.is_fg.sum())
-        self.n_bg = n_points - self.n_fg
-
-        # Pre-sort target indices for smooth polar-vortex pairing (foreground vs background)
-        rad = np.hypot(cx, cy)
-        ang = np.arctan2(cy, cx)
-        rad_max = max(float(rad.max()), 1e-5)
-
-        fg_idx = np.nonzero(self.is_fg)[0]
-        bg_idx = np.nonzero(~self.is_fg)[0]
-        # Sort foreground by horizontal + angle for clean emblem coalescence
-        self.fg_order = fg_idx[np.argsort(ang[fg_idx] + 0.35 * (cx[fg_idx] / rad_max))]
-        # Sort background into radial rings, each swept by polar angle
-        ring_bg = (np.clip(rad[bg_idx] / rad_max, 0.0, 0.999) * 14).astype(np.int32)
-        self.bg_order = bg_idx[np.lexsort((ang[bg_idx], ring_bg))]
-
-        # Staggered spiral arrival delay per target point [0 .. 0.34]
-        norm_r = np.clip(rad / rad_max, 0.0, 1.0)
-        norm_a = (ang + math.pi) / (2.0 * math.pi)
-        self.delay = np.clip(0.24 * norm_r + 0.10 * norm_a, 0.0, 0.34).astype(np.float32)
-
-        # Precompute the settled ASCII-rendered frame for fast light-sweep transitions
-        gid_settled = (np.arange(n_points, dtype=np.int32) % 10).astype(np.int8)
-        sx0, sy0, cz0 = project_cam(self.cam)
-        self.ascii_img = rasterize_cells(sx0, sy0, cz0, self.col, gid_settled, shade_blend=1.0)
-        self.ascii_f = self.ascii_img.astype(np.float32)
+        self.alpha_map: np.ndarray | None = alpha_map
+        self.is_transparent_bg = is_transparent_bg
 
         # Extract cropped, de-fringed foreground emblem for gift-box decals
         self.decal_rgb: np.ndarray | None = None
         self.decal_alpha: np.ndarray | None = None
+        if is_transparent_bg and alpha_map is not None:
+            fg_m = alpha_map > 0.08
+            if np.any(fg_m):
+                ys, xs = np.nonzero(fg_m)
+                y0, y1 = int(ys.min()), int(ys.max()) + 1
+                x0, x1 = int(xs.min()), int(xs.max()) + 1
+                crop_a = alpha_map[y0:y1, x0:x1].astype(np.float32)
+                crop_rgb = self.rgb_f[y0:y1, x0:x1]
+                denom = np.maximum(crop_a[..., None], np.float32(0.08))
+                self.decal_rgb = np.clip(crop_rgb / denom, 0.0, 255.0).astype(np.float32)
+                self.decal_alpha = crop_a
+            return
+
+        corner_bg = np.mean(
+            [self.rgb_f[0, 0], self.rgb_f[0, -1], self.rgb_f[-1, 0], self.rgb_f[-1, -1]], axis=0
+        )
         px_diff = np.linalg.norm(self.rgb_f - corner_bg[None, None, :], axis=2)
         max_diff = float(px_diff.max())
         if max_diff > 40.0:
@@ -611,7 +589,6 @@ class ImageTarget:
                 x0, x1 = int(xs.min()), int(xs.max()) + 1
                 crop_a = raw_a[y0:y1, x0:x1]
                 crop_rgb = self.rgb_f[y0:y1, x0:x1]
-                # Un-premultiply background color on anti-aliased edges to eliminate color halo
                 denom = np.maximum(crop_a[..., None], np.float32(0.08))
                 unpremul = (crop_rgb - corner_bg[None, None, :] * (1.0 - crop_a[..., None])) / denom
                 self.decal_rgb = np.clip(unpremul, 0.0, 255.0).astype(np.float32)
@@ -621,141 +598,43 @@ class ImageTarget:
                 self.decal_alpha = np.ones((H, W), dtype=np.float32)
 
 
-def pair_tree_to_image(src_cam, target):
-    """Pair N camera-space tree points to N image target points for a coherent vortex morph.
-
-    Inner/upper tree points (core + star) pair to the foreground logo mark;
-    outer branches, snow disc, and gifts sweep outward to form the backdrop.
-    """
-    n = len(src_cam)
-    rad = np.hypot(src_cam[:, 0], src_cam[:, 1] - 0.15)
-    ang = np.arctan2(src_cam[:, 1] - 0.15, src_cam[:, 0])
-
-    # Closest points to the upper center go to the logo mark
-    by_rad = np.argsort(rad)
-    src_fg = by_rad[:target.n_fg]
-    src_bg = by_rad[target.n_fg:]
-
-    src_fg = src_fg[np.argsort(ang[src_fg])]
-    r_bg = rad[src_bg]
-    r_max = max(float(r_bg.max()), 1e-5)
-    ring_bg = (np.clip(r_bg / r_max, 0.0, 0.999) * 14).astype(np.int32)
-    src_bg = src_bg[np.lexsort((ang[src_bg], ring_bg))]
-
-    # Build direct mapping arrays aligned with scene point order (0..N-1)
-    dst_cam = np.empty_like(target.cam)
-    dst_col = np.empty_like(target.col)
-    delay = np.empty(n, dtype=np.float32)
-
-    dst_cam[src_fg] = target.cam[target.fg_order]
-    dst_col[src_fg] = target.col[target.fg_order]
-    delay[src_fg] = target.delay[target.fg_order] * 0.75   # emblem locks in slightly faster
-
-    dst_cam[src_bg] = target.cam[target.bg_order]
-    dst_col[src_bg] = target.col[target.bg_order]
-    delay[src_bg] = target.delay[target.bg_order]
-    return dst_cam, dst_col, delay
-
-
-def render_vortex_morph(src_cam, src_col, dst_cam, dst_col, delay, gid,
-                        progress, swirl_dir=1.0, shade_from=0.0, shade_to=1.0,
-                        fade_after_idx=None, cell_z_out: np.ndarray | None = None):
-    """Render one frame of the 3D spiral-vortex particle morph."""
-    span = np.float32(0.66)
-    u = smoothstep((np.float32(progress) - delay) / span)
-    inv_u = np.float32(1.0) - u
-
-    # Base linear interpolation in 3D camera space
-    x = src_cam[:, 0] * inv_u + dst_cam[:, 0] * u
-    y = src_cam[:, 1] * inv_u + dst_cam[:, 1] * u
-    z = src_cam[:, 2] * inv_u + dst_cam[:, 2] * u
-
-    # Graceful 3D spiral swirl + gentle wave arc peaking mid-flight (sin(pi * u) = 0 at ends)
-    arc = np.sin(np.float32(math.pi) * u)
-    theta = np.float32(swirl_dir * 1.45) * arc
-    ct, st = np.cos(theta), np.sin(theta)
-    rx = x * ct - y * st
-    ry = x * st + y * ct
-    rz = z + np.float32(0.75) * arc
-
-    # Color + depth-shading blend
-    col = src_col * inv_u[:, None] + dst_col * u[:, None]
-    sb = np.float32(shade_from) * inv_u + np.float32(shade_to) * u
-
-    if fade_after_idx is not None:
-        # Dissolving non-ground particles fade out smoothly before reaching the snow disc
-        # so they never punch dark specks into the snowy ground.
-        s = slice(fade_after_idx, None)
-        fade_u = np.clip(u[s] * np.float32(1.25), np.float32(0.0), np.float32(1.0))
-        col[s] = src_col[s] * (np.float32(1.0) - fade_u)[:, None]
-        rz[s] -= np.float32(0.4) * fade_u
-        keep = np.ones(len(u), dtype=bool)
-        keep[s] = fade_u < np.float32(0.92)
-        rx, ry, rz = rx[keep], ry[keep], rz[keep]
-        col, gid, sb = col[keep], gid[keep], sb[keep]
-
-    k = np.float32(FOCAL) / (np.float32(CAM_DIST) - rz)
-    sx = np.float32(W * 0.5) + rx * k
-    sy = np.float32(H * 0.5) - ry * k
-    return rasterize_cells(sx, sy, rz, col, gid, shade_blend=sb, cell_z_out=cell_z_out)
-
-
-def render_light_sweep(from_f, to_f, progress, reverse=False):
-    """Smooth diagonal light-sweep transition between ASCII layer and crisp image."""
-    p = float(np.clip(progress, 0.0, 1.0))
-    front = np.float32((1.0 - p) * 1.35 - 0.175 if reverse else p * 1.35 - 0.175)
-    inv_band = np.float32(1.0 / 0.32)
-    if reverse:
-        blend = smoothstep((DIAG_MAP - (front - np.float32(0.16))) * inv_band)
+def render_fade(scene, snow, target, angle, tree_alpha, logo_alpha, snow_alpha):
+    """Render a smooth fade transition between the Christmas tree and target logo."""
+    if tree_alpha > 0.004:
+        tree_img = render_tree_core(scene, scene.build_done + 1.0, angle, target=target)
+        buf = tree_img.astype(np.float32) * np.float32(tree_alpha)
     else:
-        blend = smoothstep(((front + np.float32(0.16)) - DIAG_MAP) * inv_band)
+        buf = np.zeros((H, W, 3), dtype=np.float32)
 
-    # Fast smooth glowing highlight ribbon riding along the transition front
-    g = np.clip(np.float32(1.0) - np.abs(DIAG_MAP - front) * np.float32(9.0),
-                np.float32(0.0), np.float32(1.0))
-    glow = (g * g * g) * np.float32(math.sin(math.pi * p) * 72.0)
+    if target is not None and logo_alpha > 0.004:
+        la = np.float32(logo_alpha)
+        if target.is_transparent_bg and target.alpha_map is not None:
+            a = target.alpha_map * la
+            buf = buf * (np.float32(1.0) - a[..., None]) + target.rgb_f * la
+        else:
+            buf = buf * (np.float32(1.0) - la) + target.rgb_f * la
 
-    mixed = from_f + (to_f - from_f) * blend[..., None] + glow[..., None]
-    return np.clip(mixed, 0.0, 255.0).astype(np.uint8)
+    img = np.clip(buf, 0.0, 255.0).astype(np.uint8)
+    draw_snow(img, snow, angle, alpha=snow_alpha)
+    return img
 
 
-def render_image_hold(target, snow, phase_t, angle):
-    """Render the crisp target image with subtle glossy glint and gentle snow."""
+def render_image_hold(target, snow, angle):
+    """Render the crisp target logo over pure black with gentle falling snow."""
     img = target.rgb.copy()
-    # Soft glossy diagonal sheen sweeping once around the middle of the showcase
-    sheen_p = (phase_t - 1.4) / 1.4
-    if 0.0 < sheen_p < 1.0:
-        front = np.float32(sheen_p * 1.5 - 0.25)
-        dist = np.abs(DIAG_MAP - front)
-        m = dist < np.float32(0.10)
-        if np.any(m):
-            g = np.float32(1.0) - dist[m] * np.float32(10.0)
-            gloss = (g * g * g) * np.float32(math.sin(math.pi * sheen_p) * 40.0)
-            img[m] = np.clip(target.rgb_f[m] + gloss[:, None], 0.0, 255.0).astype(np.uint8)
     draw_snow(img, snow, angle, alpha=0.82)
     return img
 
 
 @dataclass
-class MorphState:
-    src_cam: np.ndarray
-    src_col: np.ndarray
-    dst_cam: np.ndarray
-    dst_col: np.ndarray
-    delay: np.ndarray
-    ascii_f: np.ndarray
-
-
-@dataclass
 class AppState:
-    phase: str = "BUILD"      # BUILD -> TREE_HOLD -> MORPH_TO_IMG -> IMG_HOLD -> MORPH_TO_TREE
+    phase: str = "BUILD"      # BUILD -> TREE_HOLD -> FADE_TO_IMG -> IMG_HOLD -> FADE_TO_TREE -> TREE_HOLD
     t: float = 0.0            # elapsed time within current phase (or build time during BUILD)
     snow_t: float = 0.0
     angle: float = 0.0
     cycle: int = 0
     paused: bool = False
     last: float = 0.0
-    morph: MorphState | None = None
 
 
 # --------------------------------------------------------------- main loop --
@@ -784,71 +663,10 @@ def main():
     canvas.create_image(0, 0, image=photo, anchor="nw")
 
     img_path = resolve_image_path()
-    img_rgb = load_target_image(img_path, tk_root=root)
-    target = ImageTarget(img_rgb, len(scene.pos)) if img_rgb is not None else None
-
-    # Precompute reverse-collapse target colors (ground stays snow, upper points fade out)
-    n_pts = len(scene.pos)
-    rev_col = np.zeros_like(scene.col)
-    rev_col[:scene.n_ground] = scene.col[:scene.n_ground]
-    # Non-ground points swirl gently into the center of the snow disc as they fade out
-    rev_world = scene.pos.copy()
-    ang_c = rng.uniform(0, 2 * math.pi, n_pts - scene.n_ground)
-    rad_c = 0.65 * np.sqrt(rng.random(n_pts - scene.n_ground))
-    rev_world[scene.n_ground:, 0] = (rad_c * np.cos(ang_c)).astype(np.float32)
-    rev_world[scene.n_ground:, 1] = np.float32(BASE_Y - 0.02)
-    rev_world[scene.n_ground:, 2] = (rad_c * np.sin(ang_c)).astype(np.float32)
+    loaded = load_target_image(img_path, tk_root=root)
+    target = ImageTarget(*loaded) if loaded is not None else None
 
     state = AppState(last=time.time())
-
-    def start_morph_to_img():
-        if target is None:
-            return
-        src_cam = to_camera(scene.pos, state.angle)
-        dst_cam, dst_col, delay = pair_tree_to_image(src_cam, target)
-        # Recompute exact settled ASCII frame with scene's glyph IDs so sweep start matches 1:1
-        sx0, sy0, cz0 = project_cam(dst_cam)
-        ascii_exact = rasterize_cells(sx0, sy0, cz0, dst_col, scene.gid, shade_blend=1.0)
-        state.morph = MorphState(
-            src_cam=src_cam,
-            src_col=scene.col,
-            dst_cam=dst_cam,
-            dst_col=dst_col,
-            delay=delay,
-            ascii_f=ascii_exact.astype(np.float32),
-        )
-        state.phase = "MORPH_TO_IMG"
-        state.t = 0.0
-
-    def start_morph_to_tree():
-        if target is None:
-            return
-        # Reuse the exact paired image positions from MORPH_TO_IMG (or compute fresh if skipped)
-        if state.morph is None:
-            src_cam_tmp = to_camera(scene.pos, state.angle)
-            img_cam, img_col, delay = pair_tree_to_image(src_cam_tmp, target)
-            sx0, sy0, cz0 = project_cam(img_cam)
-            ascii_f = rasterize_cells(sx0, sy0, cz0, img_col, scene.gid, shade_blend=1.0).astype(np.float32)
-        else:
-            img_cam = state.morph.dst_cam
-            img_col = state.morph.dst_col
-            delay = state.morph.delay
-            ascii_f = state.morph.ascii_f
-
-        # Ground disc points land at their exact camera position for the next cycle's starting angle
-        dst_cam = to_camera(rev_world, state.angle)
-        # Reverse delay so outer edges peel inward first while the logo collapses last
-        rev_delay = (0.34 - delay).astype(np.float32)
-        state.morph = MorphState(
-            src_cam=img_cam,
-            src_col=img_col,
-            dst_cam=dst_cam,
-            dst_col=rev_col,
-            delay=rev_delay,
-            ascii_f=ascii_f,
-        )
-        state.phase = "MORPH_TO_TREE"
-        state.t = 0.0
 
     def jump_next_phase():
         if target is None:
@@ -859,16 +677,18 @@ def main():
             state.phase = "TREE_HOLD"
             state.t = 0.0
         elif ph == "TREE_HOLD":
-            start_morph_to_img()
-        elif ph == "MORPH_TO_IMG":
+            state.phase = "FADE_TO_IMG"
+            state.t = 0.0
+        elif ph == "FADE_TO_IMG":
             state.phase = "IMG_HOLD"
             state.t = 0.0
         elif ph == "IMG_HOLD":
-            start_morph_to_tree()
-        elif ph == "MORPH_TO_TREE":
+            state.phase = "FADE_TO_TREE"
+            state.t = 0.0
+        elif ph == "FADE_TO_TREE":
             state.cycle += 1
-            state.phase = "BUILD"
-            state.t = 0.15
+            state.phase = "TREE_HOLD"
+            state.t = 0.0
 
     def key(e):
         k = e.keysym.lower()
@@ -880,16 +700,10 @@ def main():
             state.phase = "BUILD"
             state.t = 0.0
             state.cycle = 0
-            state.morph = None
         elif k in ("n", "right"):
             jump_next_phase()
 
     root.bind("<Key>", key)
-
-    vortex_in_sec = MORPH_TO_IMG_SEC * 0.75     # 2.1s 3D vortex + 0.7s light-sweep reveal
-    sweep_in_sec = MORPH_TO_IMG_SEC - vortex_in_sec
-    sweep_out_sec = 0.6                         # 0.6s ASCII dissolve + 2.0s vortex into snow
-    vortex_out_sec = MORPH_TO_TREE_SEC - sweep_out_sec
 
     def next_frame_image() -> np.ndarray:
         ph = state.phase
@@ -898,80 +712,49 @@ def main():
             if build_t >= scene.build_done and target is not None:
                 state.phase = "TREE_HOLD"
                 state.t = 0.0
-            return render_tree(
-                scene, snow, build_t, state.angle,
-                show_all_ground=(state.cycle > 0), target=target,
-            )
+            return render_tree(scene, snow, build_t, state.angle, target=target)
 
         if target is None:
             return render_tree(scene, snow, scene.build_done + 1.0, state.angle)
 
         if ph == "TREE_HOLD":
             if state.t < TREE_HOLD_SEC:
-                return render_tree(
-                    scene, snow, scene.build_done + 1.0, state.angle, target=target,
-                )
-            start_morph_to_img()
-            ph = state.phase
+                return render_tree(scene, snow, scene.build_done + 1.0, state.angle, target=target)
+            state.phase = "FADE_TO_IMG"
+            state.t = 0.0
+            ph = "FADE_TO_IMG"
 
-        if ph == "MORPH_TO_IMG":
-            if state.morph is None:
-                start_morph_to_img()
-            m = state.morph
-            if m is not None and state.t < vortex_in_sec:
-                p = state.t / vortex_in_sec
-                img = render_vortex_morph(
-                    m.src_cam, m.src_col, m.dst_cam, m.dst_col,
-                    m.delay, scene.gid, p, swirl_dir=1.0, shade_from=0.0, shade_to=1.0,
-                    cell_z_out=_CELL_Z_BUF if p < 0.14 else None,
-                )
-                if p < 0.14:
-                    draw_gift_decals(
-                        img, _CELL_Z_BUF.reshape(ROWS, COLS), scene.gift_faces,
-                        target, state.angle, scene.build_done + 1.0,
-                        opacity=1.0 - p / 0.14,
-                    )
-                draw_snow(img, snow, state.angle, alpha=1.0 - 0.18 * p)
-                return img
-            if m is not None and state.t < MORPH_TO_IMG_SEC:
-                sp = (state.t - vortex_in_sec) / sweep_in_sec
-                img = render_light_sweep(m.ascii_f, target.rgb_f, sp, reverse=False)
-                draw_snow(img, snow, state.angle, alpha=0.82)
-                return img
+        if ph == "FADE_TO_IMG":
+            if state.t < FADE_TO_IMG_SEC:
+                p = state.t / FADE_TO_IMG_SEC
+                tree_alpha = 1.0 - smoothstep(p / 0.55)
+                logo_alpha = smoothstep((p - 0.40) / 0.60)
+                snow_alpha = 1.0 - 0.18 * smoothstep(p)
+                return render_fade(scene, snow, target, state.angle, tree_alpha, logo_alpha, snow_alpha)
             state.phase = "IMG_HOLD"
             state.t = 0.0
             ph = "IMG_HOLD"
 
         if ph == "IMG_HOLD":
             if state.t < IMG_HOLD_SEC:
-                return render_image_hold(target, snow, state.t, state.angle)
-            start_morph_to_tree()
-            ph = state.phase
+                return render_image_hold(target, snow, state.angle)
+            state.phase = "FADE_TO_TREE"
+            state.t = 0.0
+            ph = "FADE_TO_TREE"
 
-        if ph == "MORPH_TO_TREE":
-            if state.morph is None:
-                start_morph_to_tree()
-            m = state.morph
-            if m is not None and state.t < sweep_out_sec:
-                sp = state.t / sweep_out_sec
-                img = render_light_sweep(target.rgb_f, m.ascii_f, sp, reverse=True)
-                draw_snow(img, snow, state.angle, alpha=0.82)
-                return img
-            if m is not None and state.t < MORPH_TO_TREE_SEC:
-                p = (state.t - sweep_out_sec) / vortex_out_sec
-                img = render_vortex_morph(
-                    m.src_cam, m.src_col, m.dst_cam, m.dst_col,
-                    m.delay, scene.gid, p, swirl_dir=-1.0, shade_from=1.0, shade_to=0.0,
-                    fade_after_idx=scene.n_ground,
-                )
-                draw_snow(img, snow, state.angle, alpha=0.82 + 0.18 * p)
-                return img
+        if ph == "FADE_TO_TREE":
+            if state.t < FADE_TO_TREE_SEC:
+                p = state.t / FADE_TO_TREE_SEC
+                logo_alpha = 1.0 - smoothstep(p / 0.55)
+                tree_alpha = smoothstep((p - 0.40) / 0.60)
+                snow_alpha = 0.82 + 0.18 * smoothstep(p)
+                return render_fade(scene, snow, target, state.angle, tree_alpha, logo_alpha, snow_alpha)
             state.cycle += 1
-            state.phase = "BUILD"
-            state.t = 0.15
-            return render_tree(scene, snow, state.t, state.angle, show_all_ground=True)
+            state.phase = "TREE_HOLD"
+            state.t = 0.0
+            return render_tree(scene, snow, scene.build_done + 1.0, state.angle, target=target)
 
-        return render_tree(scene, snow, state.t, state.angle, show_all_ground=(state.cycle > 0))
+        return render_tree(scene, snow, scene.build_done + 1.0, state.angle, target=target)
 
     def frame():
         start = time.time()
@@ -981,8 +764,8 @@ def main():
 
         state.t += dt
         state.snow_t += dt
-        # Rotate tree continuously during BUILD and TREE_HOLD
-        if state.phase in ("BUILD", "TREE_HOLD"):
+        # Rotate tree continuously whenever the tree is visible or fading
+        if state.phase in ("BUILD", "TREE_HOLD", "FADE_TO_IMG", "FADE_TO_TREE"):
             state.angle += dt * 0.5
 
         # Update falling snow
