@@ -62,7 +62,7 @@
       const TREE_HOLD_SEC = 30.0;      // display tree 30s after finishing build (and each loop)
       const FADE_TO_IMG_SEC = 1.6;     // smooth fade from Christmas tree to WAVE logo
       const IMG_HOLD_SEC = 10.0;       // showcase target logo 10s
-      const FADE_TO_TREE_SEC = 1.6;    // smooth fade from WAVE logo back to Christmas tree
+      const FADE_TO_TREE_SEC = 1.0;    // smooth fade out WAVE logo before rebuilding tree from scratch
 
       const TREE_H = 2.5;
       const TREE_R = 1.15;
@@ -1077,7 +1077,7 @@
           startFadeToTree();
         } else if (state.phase === "FADE_TO_TREE") {
           state.cycle += 1;
-          state.phase = "TREE_HOLD";
+          state.phase = "BUILD";
           state.t = 0.0;
         }
       }
@@ -1188,16 +1188,15 @@
         if (ph === "FADE_TO_TREE") {
           if (state.t < FADE_TO_TREE_SEC) {
             const p = state.t / FADE_TO_TREE_SEC;
-            const logoAlpha = 1.0 - smoothstep(p / 0.55);
-            const treeAlpha = smoothstep((p - 0.40) / 0.60);
+            const logoAlpha = 1.0 - smoothstep(p);
             const snowAlpha = 0.82 + 0.18 * smoothstep(p);
-            renderFade(scene, target, state.angle, treeAlpha, logoAlpha, snowAlpha);
+            renderFade(scene, target, state.angle, 0.0, logoAlpha, snowAlpha);
             return;
           }
           state.cycle += 1;
-          state.phase = "TREE_HOLD";
+          state.phase = "BUILD";
           state.t = 0.0;
-          renderTree(scene, scene.buildDone + 1.0, state.angle, target);
+          renderTree(scene, 0.0, state.angle, target);
         }
       }
 
@@ -1209,8 +1208,7 @@
         if (
           state.phase === "BUILD" ||
           state.phase === "TREE_HOLD" ||
-          state.phase === "FADE_TO_IMG" ||
-          state.phase === "FADE_TO_TREE"
+          state.phase === "FADE_TO_IMG"
         ) {
           state.angle += dt * 0.5;
         }

@@ -29,7 +29,7 @@ DEFAULT_IMAGE = "White on transparent.png"   # image in the same folder (or CLI 
 TREE_HOLD_SEC = 30.0         # seconds to display the tree after building
 FADE_TO_IMG_SEC = 1.6        # smooth fade from Christmas tree to logo
 IMG_HOLD_SEC = 10.0          # seconds to showcase the target logo
-FADE_TO_TREE_SEC = 1.6       # smooth fade from logo back to Christmas tree
+FADE_TO_TREE_SEC = 1.0       # smooth fade out logo before rebuilding tree from scratch
 
 # ---------------------------------------------------------------- geometry --
 TREE_H, TREE_R, BASE_Y, TIERS = 2.5, 1.15, -1.2, 5
@@ -628,7 +628,7 @@ def render_image_hold(target, snow, angle):
 
 @dataclass
 class AppState:
-    phase: str = "BUILD"      # BUILD -> TREE_HOLD -> FADE_TO_IMG -> IMG_HOLD -> FADE_TO_TREE -> TREE_HOLD
+    phase: str = "BUILD"      # BUILD -> TREE_HOLD -> FADE_TO_IMG -> IMG_HOLD -> FADE_TO_TREE -> BUILD
     t: float = 0.0            # elapsed time within current phase (or build time during BUILD)
     snow_t: float = 0.0
     angle: float = 0.0
@@ -687,7 +687,7 @@ def main():
             state.t = 0.0
         elif ph == "FADE_TO_TREE":
             state.cycle += 1
-            state.phase = "TREE_HOLD"
+            state.phase = "BUILD"
             state.t = 0.0
 
     def key(e):
@@ -745,14 +745,13 @@ def main():
         if ph == "FADE_TO_TREE":
             if state.t < FADE_TO_TREE_SEC:
                 p = state.t / FADE_TO_TREE_SEC
-                logo_alpha = 1.0 - smoothstep(p / 0.55)
-                tree_alpha = smoothstep((p - 0.40) / 0.60)
+                logo_alpha = 1.0 - smoothstep(p)
                 snow_alpha = 0.82 + 0.18 * smoothstep(p)
-                return render_fade(scene, snow, target, state.angle, tree_alpha, logo_alpha, snow_alpha)
+                return render_fade(scene, snow, target, state.angle, 0.0, logo_alpha, snow_alpha)
             state.cycle += 1
-            state.phase = "TREE_HOLD"
+            state.phase = "BUILD"
             state.t = 0.0
-            return render_tree(scene, snow, scene.build_done + 1.0, state.angle, target=target)
+            return render_tree(scene, snow, 0.0, state.angle, target=target)
 
         return render_tree(scene, snow, scene.build_done + 1.0, state.angle, target=target)
 
@@ -764,8 +763,8 @@ def main():
 
         state.t += dt
         state.snow_t += dt
-        # Rotate tree continuously whenever the tree is visible or fading
-        if state.phase in ("BUILD", "TREE_HOLD", "FADE_TO_IMG", "FADE_TO_TREE"):
+        # Rotate tree continuously whenever the tree is visible or fading out
+        if state.phase in ("BUILD", "TREE_HOLD", "FADE_TO_IMG"):
             state.angle += dt * 0.5
 
         # Update falling snow
